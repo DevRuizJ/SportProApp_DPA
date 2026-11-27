@@ -7,139 +7,150 @@ import androidx.compose.runtime.setValue
 import com.dpa.sportpro.data.model.PhysicalMeasurement
 import com.dpa.sportpro.data.model.PlayerTechnicalProfile
 import java.util.Calendar
-import org.json.JSONArray
-import org.json.JSONObject
 
 class PlayerTechnicalProfileRepository(context: Context) {
-    private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    var profile by mutableStateOf(loadProfile())
+    var playerProfiles by mutableStateOf(loadMockProfiles())
         private set
 
-    fun updateProfile(updated: PlayerTechnicalProfile) {
-        val physicalDataChanged =
-            updated.heightMeters != profile.heightMeters ||
-                updated.weightKilograms != profile.weightKilograms
-        profile =
-            updated.copy(
-                physicalHistory =
-                    if (physicalDataChanged) {
-                        updated.physicalHistory +
-                            PhysicalMeasurement(
-                                heightMeters = updated.heightMeters,
-                                weightKilograms = updated.weightKilograms,
-                                recordedAt = System.currentTimeMillis(),
-                            )
-                    } else {
-                        updated.physicalHistory
-                    }
-            )
-        persistProfile()
+    val profile: PlayerTechnicalProfile
+        get() = playerProfiles.firstOrNull() ?: demoProfiles().first()
+
+    fun getProfileById(playerId: String): PlayerTechnicalProfile? {
+        return playerProfiles.find { it.id == playerId }
     }
 
-    private fun loadProfile(): PlayerTechnicalProfile {
-        val saved = preferences.getString(PROFILE_KEY, null) ?: return demoProfile()
-        val data = JSONObject(saved)
-        val historyArray = data.getJSONArray("physicalHistory")
-        val history = buildList {
-            for (index in 0 until historyArray.length()) {
-                val measurement = historyArray.getJSONObject(index)
-                add(
-                    PhysicalMeasurement(
-                        heightMeters = measurement.getDouble("heightMeters"),
-                        weightKilograms = measurement.getDouble("weightKilograms"),
-                        recordedAt = measurement.getLong("recordedAt"),
-                    )
-                )
+    fun updateProfile(updated: PlayerTechnicalProfile) {
+        val current = playerProfiles.find { it.id == updated.id || it.fullName == updated.fullName } ?: updated
+        val physicalDataChanged = updated.heightMeters != current.heightMeters || updated.weightKilograms != current.weightKilograms
+
+        val newPhysicalHistory = if (physicalDataChanged) {
+            updated.physicalHistory + PhysicalMeasurement(
+                heightMeters = updated.heightMeters,
+                weightKilograms = updated.weightKilograms,
+                recordedAt = System.currentTimeMillis()
+            )
+        } else {
+            updated.physicalHistory
+        }
+
+        val finalProfile = updated.copy(physicalHistory = newPhysicalHistory)
+
+        playerProfiles = playerProfiles.map { item ->
+            if (item.id == finalProfile.id || item.fullName == finalProfile.fullName) {
+                finalProfile
+            } else {
+                item
             }
         }
-        return PlayerTechnicalProfile(
-            fullName = data.getString("fullName"),
-            category = data.getString("category"),
-            dateOfBirth = data.getString("dateOfBirth"),
-            primaryPosition = data.getString("primaryPosition"),
-            secondaryPosition = data.getString("secondaryPosition"),
-            dominantFoot = data.getString("dominantFoot"),
-            heightMeters = data.getDouble("heightMeters"),
-            weightKilograms = data.getDouble("weightKilograms"),
-            profilePhotoUri = data.getString("profilePhotoUri"),
-            contactPhone = data.getString("contactPhone"),
-            emergencyContactName = data.getString("emergencyContactName"),
-            emergencyRelationship = data.getString("emergencyRelationship"),
-            emergencyPhone = data.getString("emergencyPhone"),
-            physicalHistory = history,
-        )
     }
 
-    private fun persistProfile() {
-        val historyArray = JSONArray()
-        profile.physicalHistory.forEach { measurement ->
-            historyArray.put(
-                JSONObject()
-                    .put("heightMeters", measurement.heightMeters)
-                    .put("weightKilograms", measurement.weightKilograms)
-                    .put("recordedAt", measurement.recordedAt)
+    private fun loadMockProfiles(): List<PlayerTechnicalProfile> {
+        return demoProfiles()
+    }
+
+    private fun demoProfiles(): List<PlayerTechnicalProfile> {
+        val measuredAt = Calendar.getInstance().apply {
+            set(2026, Calendar.OCTOBER, 15, 9, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        return listOf(
+            PlayerTechnicalProfile(
+                id = "player_mateo",
+                fullName = "Mateo Silva Rossi",
+                category = "Sub-15",
+                dateOfBirth = "2010-04-12",
+                primaryPosition = "Mediocampista",
+                secondaryPosition = "Extremo",
+                dominantFoot = "Derecha (Diestro)",
+                heightMeters = 1.72,
+                weightKilograms = 65.0,
+                profilePhotoUri = "",
+                contactPhone = "+51 987 654 321",
+                emergencyContactName = "Juan Silva Rossi",
+                emergencyRelationship = "Padre",
+                emergencyPhone = "+51 912 345 678",
+                physicalHistory = listOf(
+                    PhysicalMeasurement(heightMeters = 1.72, weightKilograms = 65.0, recordedAt = measuredAt)
+                )
+            ),
+            PlayerTechnicalProfile(
+                id = "player_thiago",
+                fullName = "Thiago Rossi Castro",
+                category = "Sub-15",
+                dateOfBirth = "2010-08-22",
+                primaryPosition = "Extremo",
+                secondaryPosition = "Delantero",
+                dominantFoot = "Izquierda (Zurdo)",
+                heightMeters = 1.68,
+                weightKilograms = 60.5,
+                profilePhotoUri = "",
+                contactPhone = "+51 976 543 210",
+                emergencyContactName = "Elena Castro",
+                emergencyRelationship = "Madre",
+                emergencyPhone = "+51 923 456 789",
+                physicalHistory = listOf(
+                    PhysicalMeasurement(heightMeters = 1.68, weightKilograms = 60.5, recordedAt = measuredAt)
+                )
+            ),
+            PlayerTechnicalProfile(
+                id = "player_lucas",
+                fullName = "Lucas Castro Vega",
+                category = "Sub-15",
+                dateOfBirth = "2010-02-14",
+                primaryPosition = "Defensa central",
+                secondaryPosition = "Lateral",
+                dominantFoot = "Derecha (Diestro)",
+                heightMeters = 1.78,
+                weightKilograms = 70.0,
+                profilePhotoUri = "",
+                contactPhone = "+51 965 432 109",
+                emergencyContactName = "Marcos Castro",
+                emergencyRelationship = "Padre",
+                emergencyPhone = "+51 934 567 890",
+                physicalHistory = listOf(
+                    PhysicalMeasurement(heightMeters = 1.78, weightKilograms = 70.0, recordedAt = measuredAt)
+                )
+            ),
+            PlayerTechnicalProfile(
+                id = "player_gabriel",
+                fullName = "Gabriel Fernández Quispe",
+                category = "Sub-17",
+                dateOfBirth = "2008-11-05",
+                primaryPosition = "Arquero",
+                secondaryPosition = "Defensa central",
+                dominantFoot = "Derecha (Diestro)",
+                heightMeters = 1.83,
+                weightKilograms = 74.0,
+                profilePhotoUri = "",
+                contactPhone = "+51 954 321 098",
+                emergencyContactName = "Rosa Quispe",
+                emergencyRelationship = "Madre",
+                emergencyPhone = "+51 945 678 901",
+                physicalHistory = listOf(
+                    PhysicalMeasurement(heightMeters = 1.83, weightKilograms = 74.0, recordedAt = measuredAt)
+                )
+            ),
+            PlayerTechnicalProfile(
+                id = "player_diego",
+                fullName = "Diego Morales Rivas",
+                category = "Sub-17",
+                dateOfBirth = "2008-05-19",
+                primaryPosition = "Delantero",
+                secondaryPosition = "Extremo",
+                dominantFoot = "Ambas (Ambidiestro)",
+                heightMeters = 1.75,
+                weightKilograms = 68.0,
+                profilePhotoUri = "",
+                contactPhone = "+51 943 210 987",
+                emergencyContactName = "Pedro Morales",
+                emergencyRelationship = "Padre",
+                emergencyPhone = "+51 956 789 012",
+                physicalHistory = listOf(
+                    PhysicalMeasurement(heightMeters = 1.75, weightKilograms = 68.0, recordedAt = measuredAt)
+                )
             )
-        }
-        preferences
-            .edit()
-            .putString(
-                PROFILE_KEY,
-                JSONObject()
-                    .put("fullName", profile.fullName)
-                    .put("category", profile.category)
-                    .put("dateOfBirth", profile.dateOfBirth)
-                    .put("primaryPosition", profile.primaryPosition)
-                    .put("secondaryPosition", profile.secondaryPosition)
-                    .put("dominantFoot", profile.dominantFoot)
-                    .put("heightMeters", profile.heightMeters)
-                    .put("weightKilograms", profile.weightKilograms)
-                    .put("profilePhotoUri", profile.profilePhotoUri)
-                    .put("contactPhone", profile.contactPhone)
-                    .put("emergencyContactName", profile.emergencyContactName)
-                    .put("emergencyRelationship", profile.emergencyRelationship)
-                    .put("emergencyPhone", profile.emergencyPhone)
-                    .put("physicalHistory", historyArray)
-                    .toString(),
-            )
-            .apply()
-    }
-
-    private fun demoProfile(): PlayerTechnicalProfile {
-        val measuredAt =
-            Calendar.getInstance()
-                .apply {
-                    set(2026, Calendar.OCTOBER, 15, 9, 0, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }
-                .timeInMillis
-        return PlayerTechnicalProfile(
-            fullName = "Mateo Silva Rossi",
-            category = "Sub-15",
-            dateOfBirth = "2010-04-12",
-            primaryPosition = "Mediocampista",
-            secondaryPosition = "Extremo",
-            dominantFoot = "Derecha (Diestro)",
-            heightMeters = 1.72,
-            weightKilograms = 65.0,
-            profilePhotoUri = "",
-            contactPhone = "+51 987 654 321",
-            emergencyContactName = "Juan Silva Rossi",
-            emergencyRelationship = "Padre",
-            emergencyPhone = "+51 912 345 678",
-            physicalHistory =
-                listOf(
-                    PhysicalMeasurement(
-                        heightMeters = 1.72,
-                        weightKilograms = 65.0,
-                        recordedAt = measuredAt,
-                    )
-                ),
         )
-    }
-
-    private companion object {
-        const val PREFERENCES_NAME = "sportpro_player_profile"
-        const val PROFILE_KEY = "player_technical_profile"
     }
 }

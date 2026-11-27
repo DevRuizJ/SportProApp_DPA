@@ -7,6 +7,7 @@ data class PhysicalMeasurement(
 )
 
 data class PlayerTechnicalProfile(
+    val id: String = "",
     val fullName: String,
     val category: String,
     val dateOfBirth: String,

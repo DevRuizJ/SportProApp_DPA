@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
@@ -68,6 +71,7 @@ import com.dpa.sportpro.data.repository.AcademyRepository
 import com.dpa.sportpro.data.repository.AttendanceRepository
 import com.dpa.sportpro.data.repository.PlayerTechnicalProfileRepository
 import com.dpa.sportpro.model.UserRole
+import com.dpa.sportpro.ui.components.SportProInputField
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
 import com.dpa.sportpro.ui.theme.ErrorRed
@@ -83,10 +87,10 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private val positions =
+private val positionOptions =
     listOf("Arquero", "Defensa central", "Lateral", "Mediocampista", "Extremo", "Delantero")
-private val dominantFeet = listOf("Derecha (Diestro)", "Izquierda (Zurdo)", "Ambas (Ambidiestro)")
-private val emergencyRelationships = listOf("Madre", "Padre", "Tutor", "Otro")
+private val dominantFootOptions = listOf("Derecha (Diestro)", "Izquierda (Zurdo)", "Ambas (Ambidiestro)")
+private val emergencyRelationshipOptions = listOf("Madre", "Padre", "Tutor", "Otro")
 
 @Composable
 fun PlayerTechnicalProfileScreen(
@@ -96,27 +100,217 @@ fun PlayerTechnicalProfileScreen(
 ) {
     val context = LocalContext.current
     val academyRepository = remember(context) { AcademyRepository(context.applicationContext) }
-    val repository =
-        remember(context) { PlayerTechnicalProfileRepository(context.applicationContext) }
-    val attendanceRepository =
-        remember(context) { AttendanceRepository(context.applicationContext) }
-    val playerAttendance =
-        attendanceRepository.records
-            .filter { it.playerId == "player_mateo" }
-            .sortedByDescending { it.sessionDate }
-    val profile = repository.profile
-    val isAssignedCoach =
-        viewerRole == UserRole.COACH &&
-            academyRepository.academies.any { academy ->
-                academy.categories.any { category ->
-                    category.name.equals(profile.category, ignoreCase = true) &&
-                        category.coachName.equals(viewerName.trim(), ignoreCase = true)
+    val profileRepository = remember(context) { PlayerTechnicalProfileRepository(context.applicationContext) }
+    val attendanceRepository = remember(context) { AttendanceRepository(context.applicationContext) }
+
+    var selectedPlayerProfile by remember { mutableStateOf<PlayerTechnicalProfile?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategoryFilter by remember { mutableStateOf("Todas") }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
+        if (selectedPlayerProfile == null) {
+            PlayerRosterListView(
+                playerProfiles = profileRepository.playerProfiles,
+                searchQuery = searchQuery,
+                onSearchQueryChanged = { searchQuery = it },
+                selectedCategoryFilter = selectedCategoryFilter,
+                onCategoryFilterSelected = { selectedCategoryFilter = it },
+                onPlayerSelected = { selectedPlayerProfile = it },
+                onBackClick = onBackClick
+            )
+        } else {
+            val activeProfile = selectedPlayerProfile!!
+            val playerAttendance = attendanceRepository.records
+                .filter { it.playerId == activeProfile.id || it.playerId == "player_mateo" }
+                .sortedByDescending { it.sessionDate }
+
+            val isAssignedCoach = viewerRole == UserRole.COACH &&
+                    academyRepository.academies.any { academy ->
+                        academy.categories.any { category ->
+                            category.name.equals(activeProfile.category, ignoreCase = true) &&
+                                    category.coachName.equals(viewerName.trim(), ignoreCase = true)
+                        }
+                    }
+
+            val canViewPrivateData = viewerRole == UserRole.ADMIN || isAssignedCoach
+            val canManageProfile = viewerRole == UserRole.ADMIN || isAssignedCoach
+
+            SinglePlayerDetailView(
+                profile = activeProfile,
+                playerAttendance = playerAttendance,
+                canViewPrivateData = canViewPrivateData,
+                canManageProfile = canManageProfile,
+                onSaveProfile = { updatedProfile ->
+                    profileRepository.updateProfile(updatedProfile)
+                    selectedPlayerProfile = updatedProfile
+                },
+                onBackToRoster = { selectedPlayerProfile = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerRosterListView(
+    playerProfiles: List<PlayerTechnicalProfile>,
+    searchQuery: String,
+    onSearchQueryChanged: (String) -> Unit,
+    selectedCategoryFilter: String,
+    onCategoryFilterSelected: (String) -> Unit,
+    onPlayerSelected: (PlayerTechnicalProfile) -> Unit,
+    onBackClick: () -> Unit
+) {
+    val categories = listOf("Todas", "Sub-15", "Sub-17", "Primera")
+
+    val filteredList = playerProfiles.filter { player ->
+        val matchesCategory = selectedCategoryFilter == "Todas" || player.category.equals(selectedCategoryFilter, ignoreCase = true)
+        val matchesQuery = searchQuery.isBlank() || player.fullName.contains(searchQuery, ignoreCase = true) || player.primaryPosition.contains(searchQuery, ignoreCase = true)
+        matchesCategory && matchesQuery
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 20.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBackClick, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Volver",
+                    tint = TextWhite
+                )
+            }
+            Text(
+                text = "Plantilla de Jugadores",
+                color = TextWhite,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        SportProInputField(
+            label = "Buscar Jugador",
+            value = searchQuery,
+            onValueChange = onSearchQueryChanged,
+            placeholder = "Buscar por nombre o posición..."
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            categories.forEach { categoryName ->
+                val isSelected = selectedCategoryFilter == categoryName
+                Box(
+                    modifier = Modifier
+                        .background(
+                            color = CardBackground,
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                        .border(
+                            width = if (isSelected) 1.5.dp else 0.dp,
+                            color = if (isSelected) NeonGreen else InputBorder,
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                        .clickable { onCategoryFilterSelected(categoryName) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = categoryName,
+                        color = if (isSelected) NeonGreen else TextMuted,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                    )
                 }
             }
-    val canViewPrivateData = viewerRole == UserRole.ADMIN || isAssignedCoach
-    val canManageProfile = viewerRole == UserRole.ADMIN || isAssignedCoach
+        }
 
-    var editing by remember { mutableStateOf(false) }
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Text(
+            text = "Jugadores del Plantel (${filteredList.size})",
+            color = TextMuted,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        filteredList.forEach { player ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp)
+                    .clickable { onPlayerSelected(player) },
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = CardBackground)
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ProfileAvatar(photoUri = player.profilePhotoUri, size = 60)
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 14.dp)
+                    ) {
+                        Text(
+                            text = player.fullName,
+                            color = TextWhite,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${player.primaryPosition}  •  ${player.category}",
+                            color = NeonGreen,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                        Text(
+                            text = "Estatura: ${String.format(Locale.US, "%.2fm", player.heightMeters)}  •  Peso: ${String.format(Locale.US, "%.1fkg", player.weightKilograms)}",
+                            color = TextMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "Ver ficha",
+                        tint = NeonGreen,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SinglePlayerDetailView(
+    profile: PlayerTechnicalProfile,
+    playerAttendance: List<PlayerAttendanceRecord>,
+    canViewPrivateData: Boolean,
+    canManageProfile: Boolean,
+    onSaveProfile: (PlayerTechnicalProfile) -> Unit,
+    onBackToRoster: () -> Unit
+) {
+    val context = LocalContext.current
+    var isEditing by remember { mutableStateOf(false) }
+
     var fullName by remember(profile) { mutableStateOf(profile.fullName) }
     var dateOfBirth by remember(profile) { mutableStateOf(profile.dateOfBirth) }
     var primaryPosition by remember(profile) { mutableStateOf(profile.primaryPosition) }
@@ -132,42 +326,36 @@ fun PlayerTechnicalProfileScreen(
     var formError by remember { mutableStateOf<String?>(null) }
     var photoError by remember { mutableStateOf<String?>(null) }
 
-    val galleryPicker =
-        rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument()) {
-            uri: Uri? ->
-            if (uri != null) {
-                try {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
-                } catch (_: SecurityException) {
-                    photoError =
-                        "No se pudo conservar el acceso a la foto. Selecciónala de nuevo antes de guardar."
-                }
-                if (photoError == null) {
-                    photoUri = uri.toString()
-                    photoError = null
-                }
+    val galleryPicker = rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                photoError = "No se pudo conservar el acceso a la foto."
+            }
+            if (photoError == null) {
+                photoUri = uri.toString()
             }
         }
-    val cameraPicker =
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.TakePicturePreview()
-        ) { bitmap: Bitmap? ->
-            if (bitmap != null) {
-                try {
-                    val photoFile = File(context.filesDir, "player_profile_photo.jpg")
-                    photoFile.outputStream().use { output ->
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
-                    }
-                    photoUri = Uri.fromFile(photoFile).toString()
-                    photoError = null
-                } catch (_: IOException) {
-                    photoError = "No se pudo guardar la foto tomada. Inténtalo nuevamente."
+    }
+
+    val cameraPicker = rememberLauncherForActivityResult(contract = ActivityResultContracts.TakePicturePreview()) { bitmap: Bitmap? ->
+        if (bitmap != null) {
+            try {
+                val photoFile = File(context.filesDir, "player_${profile.id}_photo.jpg")
+                photoFile.outputStream().use { output ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
                 }
+                photoUri = Uri.fromFile(photoFile).toString()
+                photoError = null
+            } catch (_: IOException) {
+                photoError = "No se pudo guardar la foto tomada."
             }
         }
+    }
 
     fun cancelEditing() {
         fullName = profile.fullName
@@ -184,161 +372,151 @@ fun PlayerTechnicalProfileScreen(
         emergencyPhone = profile.emergencyPhone
         formError = null
         photoError = null
-        editing = false
+        isEditing = false
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (editing) "Editar ficha" else "Ficha del Jugador",
-                    modifier = Modifier.weight(1f),
-                    color = TextWhite,
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.Bold,
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBackToRoster, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Volver a plantilla",
+                    tint = TextWhite
                 )
-                if (!editing && canManageProfile) {
-                    TextButton(onClick = { editing = true }) {
-                        Icon(Icons.Default.Edit, contentDescription = null, tint = NeonGreen)
-                        Text(" Editar", color = NeonGreen, fontWeight = FontWeight.SemiBold)
-                    }
+            }
+            Text(
+                text = if (isEditing) "Editar Ficha" else "Ficha del Jugador",
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 8.dp),
+                color = TextWhite,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (!isEditing && canManageProfile) {
+                TextButton(onClick = { isEditing = true }) {
+                    Icon(Icons.Default.Edit, contentDescription = null, tint = NeonGreen)
+                    Text(" Editar", color = NeonGreen, fontWeight = FontWeight.SemiBold)
                 }
             }
+        }
 
-            Column(
-                modifier =
-                    Modifier.weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 24.dp)
-                        .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                PlayerIdentityCard(
-                    name = if (editing) fullName else profile.fullName,
-                    category = profile.category,
-                    primaryPosition = if (editing) primaryPosition else profile.primaryPosition,
-                    photoUri = if (editing) photoUri else profile.profilePhotoUri,
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            PlayerIdentityCard(
+                name = if (isEditing) fullName else profile.fullName,
+                category = profile.category,
+                primaryPosition = if (isEditing) primaryPosition else profile.primaryPosition,
+                photoUri = if (isEditing) photoUri else profile.profilePhotoUri
+            )
+
+            if (isEditing) {
+                ProfileEditor(
+                    fullName = fullName,
+                    onFullNameChange = { fullName = it },
+                    dateOfBirth = dateOfBirth,
+                    onDateOfBirthChange = { dateOfBirth = it },
+                    primaryPosition = primaryPosition,
+                    onPrimaryPositionChange = { primaryPosition = it },
+                    secondaryPosition = secondaryPosition,
+                    onSecondaryPositionChange = { secondaryPosition = it },
+                    dominantFoot = dominantFoot,
+                    onDominantFootChange = { dominantFoot = it },
+                    heightText = heightText,
+                    onHeightChange = { heightText = it },
+                    weightText = weightText,
+                    onWeightChange = { weightText = it },
+                    contactPhone = contactPhone,
+                    onContactPhoneChange = { contactPhone = it },
+                    emergencyName = emergencyName,
+                    onEmergencyNameChange = { emergencyName = it },
+                    emergencyRelationship = emergencyRelationship,
+                    onEmergencyRelationshipChange = { emergencyRelationship = it },
+                    emergencyPhone = emergencyPhone,
+                    onEmergencyPhoneChange = { emergencyPhone = it },
+                    onChooseGallery = { galleryPicker.launch(arrayOf("image/*")) },
+                    onTakePhoto = { cameraPicker.launch(null) },
+                    photoError = photoError
                 )
-
-                if (editing) {
-                    ProfileEditor(
-                        fullName = fullName,
-                        onFullNameChange = { fullName = it },
-                        dateOfBirth = dateOfBirth,
-                        onDateOfBirthChange = { dateOfBirth = it },
-                        primaryPosition = primaryPosition,
-                        onPrimaryPositionChange = { primaryPosition = it },
-                        secondaryPosition = secondaryPosition,
-                        onSecondaryPositionChange = { secondaryPosition = it },
-                        dominantFoot = dominantFoot,
-                        onDominantFootChange = { dominantFoot = it },
-                        heightText = heightText,
-                        onHeightChange = { heightText = it },
-                        weightText = weightText,
-                        onWeightChange = { weightText = it },
-                        contactPhone = contactPhone,
-                        onContactPhoneChange = { contactPhone = it },
-                        emergencyName = emergencyName,
-                        onEmergencyNameChange = { emergencyName = it },
-                        emergencyRelationship = emergencyRelationship,
-                        onEmergencyRelationshipChange = { emergencyRelationship = it },
-                        emergencyPhone = emergencyPhone,
-                        onEmergencyPhoneChange = { emergencyPhone = it },
-                        onChooseGallery = { galleryPicker.launch(arrayOf("image/*")) },
-                        onTakePhoto = { cameraPicker.launch(null) },
-                        photoError = photoError,
-                    )
-                    formError?.let { Text(it, color = ErrorRed, fontSize = 13.sp) }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                formError?.let { Text(it, color = ErrorRed, fontSize = 13.sp) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    TextButton(
+                        onClick = ::cancelEditing,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(vertical = 14.dp)
                     ) {
-                        TextButton(
-                            onClick = ::cancelEditing,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(vertical = 14.dp),
-                        ) {
-                            Text("Cancelar", color = TextMuted)
-                        }
-                        Button(
-                            onClick = {
-                                val height = heightText.toDoubleOrNull()
-                                val weight = weightText.toDoubleOrNull()
-                                if (
-                                    fullName.isBlank() ||
-                                        dateOfBirth.isBlank() ||
-                                        primaryPosition.isBlank() ||
-                                        secondaryPosition.isBlank() ||
-                                        dominantFoot.isBlank() ||
-                                        height == null ||
-                                        height <= 0.0 ||
-                                        weight == null ||
-                                        weight <= 0.0 ||
-                                        photoUri.isBlank() ||
-                                        contactPhone.isBlank() ||
-                                        emergencyName.isBlank() ||
-                                        emergencyRelationship.isBlank() ||
-                                        emergencyPhone.isBlank()
-                                ) {
-                                    formError =
-                                        "Completa los campos, agrega una foto y revisa los datos físicos."
-                                } else {
-                                    repository.updateProfile(
-                                        profile.copy(
-                                            fullName = fullName.trim(),
-                                            dateOfBirth = dateOfBirth,
-                                            primaryPosition = primaryPosition,
-                                            secondaryPosition = secondaryPosition,
-                                            dominantFoot = dominantFoot,
-                                            heightMeters = height,
-                                            weightKilograms = weight,
-                                            profilePhotoUri = photoUri,
-                                            contactPhone = contactPhone.trim(),
-                                            emergencyContactName = emergencyName.trim(),
-                                            emergencyRelationship = emergencyRelationship,
-                                            emergencyPhone = emergencyPhone.trim(),
-                                        )
-                                    )
-                                    formError = null
-                                    editing = false
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
-                            contentPadding = PaddingValues(vertical = 14.dp),
-                        ) {
-                            Text(
-                                "Guardar ficha",
-                                color = DarkBackground,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
+                        Text("Cancelar", color = TextMuted)
+                    }
+                    Button(
+                        onClick = {
+                            val height = heightText.toDoubleOrNull()
+                            val weight = weightText.toDoubleOrNull()
+                            if (fullName.isBlank() || dateOfBirth.isBlank() || primaryPosition.isBlank() ||
+                                height == null || height <= 0.0 || weight == null || weight <= 0.0
+                            ) {
+                                formError = "Completa los campos obligatorios y revisa los datos físicos."
+                            } else {
+                                val updated = profile.copy(
+                                    fullName = fullName.trim(),
+                                    dateOfBirth = dateOfBirth,
+                                    primaryPosition = primaryPosition,
+                                    secondaryPosition = secondaryPosition,
+                                    dominantFoot = dominantFoot,
+                                    heightMeters = height,
+                                    weightKilograms = weight,
+                                    profilePhotoUri = photoUri,
+                                    contactPhone = contactPhone.trim(),
+                                    emergencyContactName = emergencyName.trim(),
+                                    emergencyRelationship = emergencyRelationship,
+                                    emergencyPhone = emergencyPhone.trim()
+                                )
+                                onSaveProfile(updated)
+                                formError = null
+                                isEditing = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                        contentPadding = PaddingValues(vertical = 14.dp)
+                    ) {
+                        Text("Guardar Ficha", color = DarkBackground, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                PhysicalSummary(profile)
+                InformationCard(title = "Datos Personales") {
+                    InformationRow("Fecha de Nacimiento", formatBirthDate(profile.dateOfBirth))
+                    InformationRow("Posición Secundaria", profile.secondaryPosition)
+                    InformationRow("Pierna Hábil", profile.dominantFoot)
+                }
+                if (canViewPrivateData) {
+                    InformationCard(title = "Contacto") {
+                        InformationRow("Teléfono", profile.contactPhone)
+                    }
+                    InformationCard(title = "Apoderado / Emergencia") {
+                        InformationRow("Nombre", profile.emergencyContactName)
+                        InformationRow("Parentesco", profile.emergencyRelationship)
+                        InformationRow("Teléfono Emergencia", profile.emergencyPhone)
                     }
                 } else {
-                    PhysicalSummary(profile)
-                    InformationCard(title = "Datos Personales") {
-                        InformationRow("Fecha de Nacimiento", formatBirthDate(profile.dateOfBirth))
-                        InformationRow("Posición Secundaria", profile.secondaryPosition)
-                        InformationRow("Pierna Hábil", profile.dominantFoot)
-                    }
-                    if (canViewPrivateData) {
-                        InformationCard(title = "Contacto") {
-                            InformationRow("Teléfono", profile.contactPhone)
-                        }
-                        InformationCard(title = "Apoderado / Emergencia") {
-                            InformationRow("Nombre", profile.emergencyContactName)
-                            InformationRow("Parentesco", profile.emergencyRelationship)
-                            InformationRow("Teléfono Emergencia", profile.emergencyPhone)
-                        }
-                    } else {
-                        PrivacyNotice()
-                    }
-                    PhysicalHistoryCard(profile)
-                    AttendanceHistoryCard(playerAttendance)
+                    PrivacyNotice()
                 }
+                PhysicalHistoryCard(profile)
+                AttendanceHistoryCard(playerAttendance)
             }
         }
     }
@@ -565,16 +743,16 @@ private fun ProfileEditor(
             onClick = {
                 val calendar = parseBirthDate(dateOfBirth)
                 DatePickerDialog(
-                        context,
-                        { _, year, month, day ->
-                            onDateOfBirthChange(
-                                "%04d-%02d-%02d".format(Locale.US, year, month + 1, day)
-                            )
-                        },
-                        calendar.get(Calendar.YEAR),
-                        calendar.get(Calendar.MONTH),
-                        calendar.get(Calendar.DAY_OF_MONTH),
-                    )
+                    context,
+                    { _, year, month, day ->
+                        onDateOfBirthChange(
+                            "%04d-%02d-%02d".format(Locale.US, year, month + 1, day)
+                        )
+                    },
+                    calendar.get(Calendar.YEAR),
+                    calendar.get(Calendar.MONTH),
+                    calendar.get(Calendar.DAY_OF_MONTH),
+                )
                     .show()
             },
             modifier = Modifier.fillMaxWidth(),
@@ -583,9 +761,9 @@ private fun ProfileEditor(
             Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = NeonGreen)
             Text("  Fecha de nacimiento: ${formatBirthDate(dateOfBirth)}", color = TextWhite)
         }
-        SelectInput("Posición principal", primaryPosition, positions, onPrimaryPositionChange)
-        SelectInput("Posición secundaria", secondaryPosition, positions, onSecondaryPositionChange)
-        SelectInput("Pierna hábil", dominantFoot, dominantFeet, onDominantFootChange)
+        SelectInput("Posición principal", primaryPosition, positionOptions, onPrimaryPositionChange)
+        SelectInput("Posición secundaria", secondaryPosition, positionOptions, onSecondaryPositionChange)
+        SelectInput("Pierna hábil", dominantFoot, dominantFootOptions, onDominantFootChange)
     }
 
     InformationCard(title = "Datos físicos") {
@@ -630,7 +808,7 @@ private fun ProfileEditor(
         SelectInput(
             "Parentesco",
             emergencyRelationship,
-            emergencyRelationships,
+            emergencyRelationshipOptions,
             onEmergencyRelationshipChange,
         )
         ProfileInput(
