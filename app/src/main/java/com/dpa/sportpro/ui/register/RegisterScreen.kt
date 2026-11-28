@@ -274,6 +274,7 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
             // Main Action Button: "Crear cuenta"
             Button(
                 onClick = { viewModel.register() },
+                enabled = !uiState.isRegistering,
                 modifier = Modifier.fillMaxWidth().height(54.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors =
@@ -282,7 +283,11 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
                         contentColor = DarkBackground,
                     ),
             ) {
-                Text(text = "Crear cuenta", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (uiState.isRegistering) "Creando cuenta..." else "Crear cuenta",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -362,6 +367,22 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
                     Text("Continuar", color = DarkBackground, fontWeight = FontWeight.Bold)
                 }
             },
+        )
+    }
+
+    uiState.registrationError?.let { error ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissRegistrationError() },
+            containerColor = CardBackground,
+            title = {
+                Text("No se pudo crear la cuenta", color = ErrorRed, fontWeight = FontWeight.Bold)
+            },
+            text = { Text(error, color = TextWhite, fontSize = 14.sp) },
+            confirmButton = {
+                TextButton(onClick = { viewModel.dismissRegistrationError() }) {
+                    Text("Aceptar", color = NeonGreen)
+                }
+            }
         )
     }
 }

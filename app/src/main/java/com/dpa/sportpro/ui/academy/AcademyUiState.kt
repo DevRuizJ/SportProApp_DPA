@@ -14,6 +14,9 @@ data class AcademyUiState(
     val nameError: String? = null,
     val venueError: String? = null,
     val categoryError: String? = null,
+    val errorMessage: String? = null,
+    val isUploadingImage: Boolean = false,
+    val isSaving: Boolean = false,
 
     val academies: List<Academy> = emptyList(),
     val availableCoaches: List<UserProfile> = emptyList(),

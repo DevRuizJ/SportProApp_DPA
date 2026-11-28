@@ -114,11 +114,35 @@ fun AcademyScreen(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     SportProInputField(
-                        label = "URL Escudo (Cloud Storage)",
+                        label = "URL Escudo (Supabase Storage)",
                         value = uiState.shieldUrl,
                         onValueChange = viewModel::onShieldUrlChanged,
-                        placeholder = "https://cloud-storage.com/escudo.png"
+                        placeholder = "https://hlbqygympxnckahjnqkp.supabase.co/storage/v1/object/public/SportProIMG/escudo.png"
                     )
+
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val shieldImageLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                        contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+                    ) { uri ->
+                        if (uri != null) {
+                            viewModel.uploadShieldImage(context, uri)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Button(
+                        onClick = { shieldImageLauncher.launch("image/*") },
+                        enabled = !uiState.isUploadingImage && !uiState.isSaving,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkBackground)
+                    ) {
+                        Text(
+                            if (uiState.isUploadingImage) "Subiendo imagen..." else "Subir Escudo a Supabase Storage",
+                            color = NeonGreen,
+                            fontSize = 13.sp
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -143,6 +167,7 @@ fun AcademyScreen(
 
                     Button(
                         onClick = { viewModel.registerAcademy() },
+                        enabled = !uiState.isSaving && !uiState.isUploadingImage,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp),
@@ -150,7 +175,7 @@ fun AcademyScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = NeonGreen)
                     ) {
                         Text(
-                            text = "Guardar Academia",
+                            text = if (uiState.isSaving) "Guardando..." else "Guardar Academia",
                             color = DarkBackground,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
@@ -384,9 +409,14 @@ fun AcademyScreen(
             confirmButton = {
                 Button(
                     onClick = { viewModel.addCategoryToAcademy() },
+                    enabled = !uiState.isSaving,
                     colors = ButtonDefaults.buttonColors(containerColor = NeonGreen)
                 ) {
-                    Text("Asignar Categoría", color = DarkBackground, fontWeight = FontWeight.Bold)
+                Text(
+                    if (uiState.isSaving) "Guardando..." else "Asignar Categoría",
+                    color = DarkBackground,
+                    fontWeight = FontWeight.Bold
+                )
                 }
             },
             dismissButton = {
@@ -410,6 +440,25 @@ fun AcademyScreen(
             confirmButton = {
                 Button(
                     onClick = { viewModel.dismissSuccessMessage() },
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen)
+                ) {
+                    Text("Aceptar", color = DarkBackground, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    uiState.errorMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissErrorMessage() },
+            containerColor = CardBackground,
+            title = {
+                Text("No se pudo completar", color = NeonGreen, fontWeight = FontWeight.Bold)
+            },
+            text = { Text(message, color = TextWhite) },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.dismissErrorMessage() },
                     colors = ButtonDefaults.buttonColors(containerColor = NeonGreen)
                 ) {
                     Text("Aceptar", color = DarkBackground, fontWeight = FontWeight.Bold)

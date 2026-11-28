@@ -3,23 +3,48 @@ package com.dpa.sportpro.data.repository
 import android.content.Context
 import com.dpa.sportpro.data.model.CommunityComment
 import com.dpa.sportpro.data.model.CommunityPost
+import com.dpa.sportpro.data.model.ReportTargetType
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.coroutines.tasks.await
 
-class CommunityRepository private constructor(context: Context) {
+class CommunityRepository private constructor(
+    context: Context,
+    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
+) {
 
-    private val preferencesContext = context.applicationContext
     private val preferences =
-        preferencesContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-    private val _posts = MutableStateFlow(loadPosts())
+        context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val moderation = ModerationRepository.getInstance(context.applicationContext)
+    private val _posts = MutableStateFlow<List<CommunityPost>>(emptyList())
+    private val _error = MutableStateFlow<String?>(null)
 
     val posts: StateFlow<List<CommunityPost>> = _posts.asStateFlow()
+    val error: StateFlow<String?> = _error.asStateFlow()
 
-    fun createPost(
+    private val listener: ListenerRegistration
+
+    init {
+        preferences.edit().clear().apply()
+        listener = firestore.collection(POSTS_COLLECTION)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    _error.value = "No se pudo cargar la comunidad desde Firebase: ${error.message}"
+                } else if (snapshot != null) {
+                    _posts.value = snapshot.documents
+                        .mapNotNull { it.toCommunityPost() }
+                        .sortedByDescending(CommunityPost::createdAtMillis)
+                    _error.value = null
+                }
+            }
+    }
+
+    suspend fun createPost(
         authorId: String,
         authorName: String,
         authorRole: String,
@@ -35,20 +60,19 @@ class CommunityRepository private constructor(context: Context) {
         }
         require(photoUris.size <= MAX_PHOTOS) { "Cada publicación admite hasta 3 fotografías." }
 
-        val post =
-            CommunityPost(
-                id = UUID.randomUUID().toString(),
-                authorId = authorId,
-                authorName = authorName,
-                authorRole = authorRole,
-                text = text.trim(),
-                photoUris = photoUris.distinct(),
-                createdAtMillis = System.currentTimeMillis(),
-            )
-        publish(listOf(post) + _posts.value)
+        val post = CommunityPost(
+            id = UUID.randomUUID().toString(),
+            authorId = authorId,
+            authorName = authorName,
+            authorRole = authorRole,
+            text = text.trim(),
+            photoUris = photoUris.distinct(),
+            createdAtMillis = System.currentTimeMillis(),
+        )
+        firestore.collection(POSTS_COLLECTION).document(post.id).set(post.toFirestoreData()).await()
     }
 
-    fun addComment(
+    suspend fun addComment(
         postId: String,
         authorId: String,
         authorName: String,
@@ -58,176 +82,168 @@ class CommunityRepository private constructor(context: Context) {
         requireNotSuspended(authorId)
         require(authorId.isNotBlank()) { "Inicia sesión para comentar." }
         require(text.isNotBlank()) { "Escribe un comentario antes de publicarlo." }
-        val post =
-            _posts.value.firstOrNull { it.id == postId }
-                ?: throw IllegalArgumentException("No se encontró la publicación.")
-        val comment =
-            CommunityComment(
-                id = UUID.randomUUID().toString(),
-                authorId = authorId,
-                authorName = authorName,
-                authorRole = authorRole,
-                text = text.trim(),
-                createdAtMillis = System.currentTimeMillis(),
-            )
-        publish(
-            _posts.value.map { item ->
-                if (item.id == postId) post.copy(comments = post.comments + comment) else item
-            }
+
+        val comment = CommunityComment(
+            id = UUID.randomUUID().toString(),
+            authorId = authorId,
+            authorName = authorName,
+            authorRole = authorRole,
+            text = text.trim(),
+            createdAtMillis = System.currentTimeMillis(),
         )
+        val postRef = firestore.collection(POSTS_COLLECTION).document(postId)
+        firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(postRef)
+            check(snapshot.exists()) { "No se encontró la publicación." }
+            val comments = snapshot.get("comments").asMapList().toMutableList()
+            comments.add(comment.toFirestoreData())
+            transaction.update(postRef, "comments", comments)
+        }.await()
     }
 
-    fun deletePost(postId: String, moderatorRole: String) {
+    suspend fun deletePost(postId: String, moderatorRole: String) {
         requireModerator(moderatorRole)
-        require(_posts.value.any { it.id == postId }) { "No se encontró la publicación." }
-        publish(_posts.value.filterNot { it.id == postId })
-        ModerationRepository.getInstance(preferencesContext)
-            .resolveTarget(com.dpa.sportpro.data.model.ReportTargetType.POST, postId, moderatorRole)
+        firestore.collection(POSTS_COLLECTION).document(postId).delete().await()
+        moderation.resolveTarget(ReportTargetType.POST, postId, moderatorRole)
     }
 
-    fun deleteComment(postId: String, commentId: String, moderatorRole: String) {
+    suspend fun deleteComment(postId: String, commentId: String, moderatorRole: String) {
         requireModerator(moderatorRole)
-        val post =
-            _posts.value.firstOrNull { it.id == postId }
-                ?: throw IllegalArgumentException("No se encontró la publicación.")
-        require(post.comments.any { it.id == commentId }) { "No se encontró el comentario." }
-        publish(
-            _posts.value.map { item ->
-                if (item.id == postId) {
-                    item.copy(comments = item.comments.filterNot { it.id == commentId })
-                } else {
-                    item
-                }
-            }
-        )
-        ModerationRepository.getInstance(preferencesContext)
-            .resolveTarget(
-                com.dpa.sportpro.data.model.ReportTargetType.COMMENT,
-                commentId,
-                moderatorRole,
+        val postRef = firestore.collection(POSTS_COLLECTION).document(postId)
+        firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(postRef)
+            check(snapshot.exists()) { "No se encontró la publicación." }
+            val comments = snapshot.get("comments").asMapList()
+            check(comments.any { it["id"] == commentId }) { "No se encontró el comentario." }
+            transaction.update(
+                postRef,
+                "comments",
+                comments.filterNot { it["id"] == commentId }
             )
+        }.await()
+        moderation.resolveTarget(ReportTargetType.COMMENT, commentId, moderatorRole)
+    }
+
+    suspend fun setReaction(postId: String, userId: String, reaction: String) {
+        requireNotSuspended(userId)
+        require(userId.isNotBlank()) { "Inicia sesión para reaccionar." }
+        require(reaction in SUPPORTED_REACTIONS) { "La reacción seleccionada no está disponible." }
+
+        val postRef = firestore.collection(POSTS_COLLECTION).document(postId)
+        firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(postRef)
+            check(snapshot.exists()) { "No se encontró la publicación." }
+            val reactions = snapshot.get("reactionsByUser").asStringMap().toMutableMap()
+            if (reactions[userId] == reaction) {
+                reactions.remove(userId)
+            } else {
+                reactions[userId] = reaction
+            }
+            transaction.update(postRef, "reactionsByUser", reactions)
+        }.await()
     }
 
     private fun requireNotSuspended(userId: String) {
-        require(!ModerationRepository.getInstance(preferencesContext).isUserSuspended(userId)) {
+        require(!moderation.isUserSuspended(userId)) {
             "Esta cuenta está suspendida y no puede interactuar con la comunidad."
         }
     }
 
     private fun requireModerator(role: String) {
-        require(role == "ADM") { "Solo un Administrador puede eliminar contenido." }
+        require(role == ADMIN_ROLE) { "Solo un Administrador puede eliminar contenido." }
     }
 
-    fun setReaction(postId: String, userId: String, reaction: String) {
-        requireNotSuspended(userId)
-        require(userId.isNotBlank()) { "Inicia sesión para reaccionar." }
-        require(reaction in SUPPORTED_REACTIONS) { "La reacción seleccionada no está disponible." }
-        val post =
-            _posts.value.firstOrNull { it.id == postId }
-                ?: throw IllegalArgumentException("No se encontró la publicación.")
-        val updatedReactions =
-            if (post.reactionsByUser[userId] == reaction) post.reactionsByUser - userId
-            else post.reactionsByUser + (userId to reaction)
-        publish(
-            _posts.value.map { item ->
-                if (item.id == postId) post.copy(reactionsByUser = updatedReactions) else item
-            }
-        )
-    }
+    private fun CommunityPost.toFirestoreData(): Map<String, Any> = mapOf(
+        "id" to id,
+        "authorId" to authorId,
+        "authorName" to authorName,
+        "authorRole" to authorRole,
+        "text" to text,
+        "photoUris" to photoUris,
+        "createdAtMillis" to createdAtMillis,
+        "reactionsByUser" to reactionsByUser,
+        "comments" to comments.map { it.toFirestoreData() }
+    )
 
-    private fun publish(posts: List<CommunityPost>) {
-        _posts.value = posts
-        val json = JSONArray()
-        posts.forEach { post -> json.put(post.toJson()) }
-        preferences.edit().putString(POSTS_KEY, json.toString()).apply()
-    }
+    private fun CommunityComment.toFirestoreData(): Map<String, Any> = mapOf(
+        "id" to id,
+        "authorId" to authorId,
+        "authorName" to authorName,
+        "authorRole" to authorRole,
+        "text" to text,
+        "createdAtMillis" to createdAtMillis
+    )
 
-    private fun loadPosts(): List<CommunityPost> {
-        val saved = preferences.getString(POSTS_KEY, null) ?: return emptyList()
-        val json = JSONArray(saved)
-        return List(json.length()) { index -> json.getJSONObject(index).toCommunityPost() }
-    }
+    private fun DocumentSnapshot.toCommunityPost(): CommunityPost? {
+        val data = data ?: return null
+        val id = data["id"] as? String ?: return null
+        val authorId = data["authorId"] as? String ?: return null
+        val authorName = data["authorName"] as? String ?: return null
+        val authorRole = data["authorRole"] as? String ?: return null
+        val text = data["text"] as? String ?: ""
+        val createdAt = (data["createdAtMillis"] as? Number)?.toLong() ?: 0L
 
-    private fun JSONObject.toCommunityPost(): CommunityPost {
-        val photoArray = getJSONArray("photoUris")
-        val reactionArray = getJSONArray("reactions")
-        val commentArray = getJSONArray("comments")
         return CommunityPost(
-            id = getString("id"),
-            authorId = getString("authorId"),
-            authorName = getString("authorName"),
-            authorRole = getString("authorRole"),
-            text = getString("text"),
-            photoUris = List(photoArray.length()) { photoArray.getString(it) },
-            createdAtMillis = getLong("createdAtMillis"),
-            reactionsByUser =
-                List(reactionArray.length()) {
-                        val reaction = reactionArray.getJSONObject(it)
-                        reaction.getString("userId") to reaction.getString("type")
-                    }
-                    .toMap(),
-            comments =
-                List(commentArray.length()) { commentArray.getJSONObject(it).toCommunityComment() },
+            id = id,
+            authorId = authorId,
+            authorName = authorName,
+            authorRole = authorRole,
+            text = text,
+            photoUris = (data["photoUris"] as? List<*>)?.filterIsInstance<String>().orEmpty(),
+            createdAtMillis = createdAt,
+            reactionsByUser = data["reactionsByUser"].asStringMap(),
+            comments = data["comments"].asMapList().mapNotNull { it.toCommunityComment() }
         )
     }
 
-    private fun JSONObject.toCommunityComment() =
-        CommunityComment(
-            id = getString("id"),
-            authorId = getString("authorId"),
-            authorName = getString("authorName"),
-            authorRole = getString("authorRole"),
-            text = getString("text"),
-            createdAtMillis = getLong("createdAtMillis"),
+    private fun Map<String, Any?>.toCommunityComment(): CommunityComment? {
+        val id = this["id"] as? String ?: return null
+        val authorId = this["authorId"] as? String ?: return null
+        val authorName = this["authorName"] as? String ?: return null
+        val authorRole = this["authorRole"] as? String ?: return null
+        return CommunityComment(
+            id = id,
+            authorId = authorId,
+            authorName = authorName,
+            authorRole = authorRole,
+            text = this["text"] as? String ?: "",
+            createdAtMillis = (this["createdAtMillis"] as? Number)?.toLong() ?: 0L
         )
+    }
 
-    private fun CommunityPost.toJson(): JSONObject =
-        JSONObject()
-            .put("id", id)
-            .put("authorId", authorId)
-            .put("authorName", authorName)
-            .put("authorRole", authorRole)
-            .put("text", text)
-            .put("photoUris", JSONArray(photoUris))
-            .put("createdAtMillis", createdAtMillis)
-            .put(
-                "reactions",
-                JSONArray().apply {
-                    reactionsByUser.forEach { (userId, type) ->
-                        put(JSONObject().put("userId", userId).put("type", type))
+    private fun Any?.asStringMap(): Map<String, String> =
+        (this as? Map<*, *>)
+            ?.mapNotNull { (key, value) ->
+                val stringKey = key as? String
+                val stringValue = value as? String
+                if (stringKey != null && stringValue != null) stringKey to stringValue else null
+            }
+            ?.toMap()
+            .orEmpty()
+
+    private fun Any?.asMapList(): List<Map<String, Any?>> =
+        (this as? List<*>)
+            ?.mapNotNull { entry ->
+                (entry as? Map<*, *>)?.entries
+                    ?.mapNotNull { (key, value) ->
+                        (key as? String)?.let { it to value }
                     }
-                },
-            )
-            .put(
-                "comments",
-                JSONArray().apply {
-                    comments.forEach { comment ->
-                        put(
-                            JSONObject()
-                                .put("id", comment.id)
-                                .put("authorId", comment.authorId)
-                                .put("authorName", comment.authorName)
-                                .put("authorRole", comment.authorRole)
-                                .put("text", comment.text)
-                                .put("createdAtMillis", comment.createdAtMillis)
-                        )
-                    }
-                },
-            )
+                    ?.toMap()
+            }
+            .orEmpty()
 
     companion object {
         private const val PREFERENCES_NAME = "sportpro_community"
-        private const val POSTS_KEY = "community_posts"
-        const val MAX_PHOTOS = 3
+        private const val POSTS_COLLECTION = "community_posts"
+        private const val ADMIN_ROLE = "ADM"
         private val SUPPORTED_REACTIONS = setOf("LIKE", "CHEER")
+        const val MAX_PHOTOS = 3
 
         @Volatile private var instance: CommunityRepository? = null
 
         fun getInstance(context: Context): CommunityRepository =
-            instance
-                ?: synchronized(this) {
-                    instance
-                        ?: CommunityRepository(context.applicationContext).also { instance = it }
-                }
+            instance ?: synchronized(this) {
+                instance ?: CommunityRepository(context.applicationContext).also { instance = it }
+            }
     }
 }

@@ -1,7 +1,13 @@
 package com.dpa.sportpro.ui.register
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.dpa.sportpro.data.repository.FirebaseRegistrationRepository
+import com.dpa.sportpro.data.repository.UserRegistrationRepository
 import com.dpa.sportpro.model.UserRole
+import com.google.firebase.FirebaseException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -10,8 +16,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
-class RegisterViewModel : ViewModel() {
+class RegisterViewModel(
+    private val registrationRepository: UserRegistrationRepository = FirebaseRegistrationRepository()
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(RegisterUiState())
     val uiState: StateFlow<RegisterUiState> = _uiState.asStateFlow()
@@ -73,6 +82,7 @@ class RegisterViewModel : ViewModel() {
 
     fun register() {
         val state = _uiState.value
+        if (state.isRegistering) return
 
         var isValid = true
 
@@ -149,12 +159,66 @@ class RegisterViewModel : ViewModel() {
             val successMsg =
                 "¡Registro exitoso para $roleInfo! Bienvenido(a), ${state.names}.$minorDetail"
 
-            _uiState.update { it.copy(registrationSuccess = true, successMessage = successMsg) }
+            val role = state.selectedRole ?: return
+            _uiState.update { it.copy(isRegistering = true, registrationError = null) }
+            viewModelScope.launch {
+                try {
+                    registrationRepository.register(
+                        email = state.email.trim().lowercase(),
+                        password = state.password,
+                        names = state.names.trim(),
+                        lastNames = state.lastNames.trim(),
+                        role = role,
+                        birthDate = state.birthDate,
+                        birthDateMillis = state.birthDateMillis,
+                        isMinor = state.isMinor
+                    )
+                    _uiState.update {
+                        it.copy(
+                            isRegistering = false,
+                            registrationSuccess = true,
+                            successMessage = successMsg
+                        )
+                    }
+                } catch (error: FirebaseAuthUserCollisionException) {
+                    _uiState.update {
+                        it.copy(
+                            isRegistering = false,
+                            registrationError = "Ya existe una cuenta con ese correo."
+                        )
+                    }
+                } catch (error: FirebaseAuthWeakPasswordException) {
+                    _uiState.update {
+                        it.copy(
+                            isRegistering = false,
+                            passwordError = error.reason ?: "La contraseña no cumple los requisitos."
+                        )
+                    }
+                } catch (error: FirebaseException) {
+                    _uiState.update {
+                        it.copy(
+                            isRegistering = false,
+                            registrationError = "Firebase no pudo completar el registro: ${error.message}"
+                        )
+                    }
+                } catch (error: IllegalStateException) {
+                    _uiState.update {
+                        it.copy(
+                            isRegistering = false,
+                            registrationError = "Firebase no esta inicializado: ${error.message}"
+                        )
+                    }
+                }
+            }
         }
     }
 
     fun dismissSuccessDialog() {
         _uiState.update { it.copy(registrationSuccess = false, successMessage = null) }
+    }
+
+    fun dismissRegistrationError() {
+        _uiState.update { it.copy(registrationError = null) }
     }
 
     private fun isValidEmail(email: String): Boolean {

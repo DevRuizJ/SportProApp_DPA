@@ -595,6 +595,22 @@ fun MatchEventsScreen(
             },
         )
     }
+
+    uiState.cloudSyncError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissCloudSyncError() },
+            containerColor = CardBackground,
+            title = {
+                Text("No se pudo guardar en Firebase", color = ErrorRed, fontWeight = FontWeight.Bold)
+            },
+            text = { Text(message, color = TextWhite) },
+            confirmButton = {
+                TextButton(onClick = { viewModel.dismissCloudSyncError() }) {
+                    Text("Aceptar", color = NeonGreen)
+                }
+            }
+        )
+    }
 }
 
 @Composable

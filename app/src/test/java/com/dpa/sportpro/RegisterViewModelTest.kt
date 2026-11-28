@@ -1,7 +1,16 @@
 package com.dpa.sportpro
 
 import com.dpa.sportpro.model.UserRole
+import com.dpa.sportpro.data.repository.UserRegistrationRepository
 import com.dpa.sportpro.ui.register.RegisterViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.Rule
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import java.util.Calendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,11 +22,40 @@ import org.junit.Test
 
 class RegisterViewModelTest {
 
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
     private lateinit var viewModel: RegisterViewModel
 
     @Before
     fun setup() {
-        viewModel = RegisterViewModel()
+        viewModel = RegisterViewModel(FakeUserRegistrationRepository())
+    }
+
+    private class FakeUserRegistrationRepository : UserRegistrationRepository {
+        override suspend fun register(
+            email: String,
+            password: String,
+            names: String,
+            lastNames: String,
+            role: UserRole,
+            birthDate: String,
+            birthDateMillis: Long?,
+            isMinor: Boolean
+        ) = Unit
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    class MainDispatcherRule : TestWatcher() {
+        private val dispatcher = UnconfinedTestDispatcher()
+
+        override fun starting(description: Description) {
+            Dispatchers.setMain(dispatcher)
+        }
+
+        override fun finished(description: Description) {
+            Dispatchers.resetMain()
+        }
     }
 
     @Test

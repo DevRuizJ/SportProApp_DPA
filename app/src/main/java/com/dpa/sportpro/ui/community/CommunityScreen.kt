@@ -71,6 +71,7 @@ import com.dpa.sportpro.data.model.UserProfile
 import com.dpa.sportpro.data.repository.CommunityRepository
 import com.dpa.sportpro.data.repository.MatchChronicleRepository
 import com.dpa.sportpro.data.repository.ModerationRepository
+import com.dpa.sportpro.data.repository.SupabaseStorageRepositoryImpl
 import com.dpa.sportpro.ui.moderation.ReportActionMenu
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
@@ -83,11 +84,16 @@ import java.io.FileNotFoundException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 private val CheerBlue = Color(0xFF2196F3)
 private val AvatarBlue = Color(0xFF168EF0)
+private val communityImageClient = OkHttpClient()
 
 @Composable
 fun CommunityScreen(
@@ -97,9 +103,11 @@ fun CommunityScreen(
 ) {
     val context = LocalContext.current
     val repository = remember(context) { CommunityRepository.getInstance(context) }
+    val storageRepository = remember { SupabaseStorageRepositoryImpl() }
     val chronicleRepository = remember(context) { MatchChronicleRepository.getInstance(context) }
     val moderation = remember(context) { ModerationRepository.getInstance(context) }
     val posts by repository.posts.collectAsState()
+    val repositoryError by repository.error.collectAsState()
     val chronicles by chronicleRepository.chronicles.collectAsState()
     val reports by moderation.reports.collectAsState()
     val suspendedUsers by moderation.suspendedUserIds.collectAsState()
@@ -108,6 +116,9 @@ fun CommunityScreen(
     var composerError by remember { mutableStateOf<String?>(null) }
     var commentError by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reportFeedback by remember { mutableStateOf<String?>(null) }
+    var communityActionError by remember { mutableStateOf<String?>(null) }
+    var isPublishing by remember { mutableStateOf(false) }
+    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val commentDrafts = remember { mutableStateMapOf<String, String>() }
     val visibleToCommunity = userProfile.role.code in setOf("ADM", "DT", "JUG", "PAD")
     val isSuspended = userProfile.uid in suspendedUsers
@@ -193,21 +204,42 @@ fun CommunityScreen(
                         },
                         onRemovePhoto = { selectedPhotos = selectedPhotos - it },
                         errorMessage = composerError,
+                        isPublishing = isPublishing,
                         onPublish = {
-                            try {
-                                repository.createPost(
-                                    authorId = userProfile.uid,
-                                    authorName = displayName(userProfile),
-                                    authorRole = userProfile.role.displayName,
-                                    isVerified = userProfile.isVerified,
-                                    text = postText,
-                                    photoUris = selectedPhotos.map(Uri::toString),
-                                )
-                                postText = ""
-                                selectedPhotos = emptyList()
-                                composerError = null
-                            } catch (error: IllegalArgumentException) {
-                                composerError = error.message ?: "No se pudo publicar el contenido."
+                            if (!isPublishing) {
+                                coroutineScope.launch {
+                                    isPublishing = true
+                                    try {
+                                        val uploadedPhotoUrls = selectedPhotos.map { uri ->
+                                            val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
+                                            val extension = mimeType.substringAfter('/', "jpeg")
+                                                .substringBefore(';')
+                                            storageRepository.uploadImage(
+                                                context,
+                                                uri,
+                                                "community_${UUID.randomUUID()}.$extension"
+                                            ) ?: throw java.io.IOException(
+                                                "No se pudo subir una de las imágenes a Supabase."
+                                            )
+                                        }
+                                        repository.createPost(
+                                            authorId = userProfile.uid,
+                                            authorName = displayName(userProfile),
+                                            authorRole = userProfile.role.displayName,
+                                            isVerified = userProfile.isVerified,
+                                            text = postText,
+                                            photoUris = uploadedPhotoUrls,
+                                        )
+                                        postText = ""
+                                        selectedPhotos = emptyList()
+                                        composerError = null
+                                        communityActionError = null
+                                    } catch (error: Exception) {
+                                        composerError = error.message ?: "No se pudo publicar el contenido."
+                                    } finally {
+                                        isPublishing = false
+                                    }
+                                }
                             }
                         },
                     )
@@ -223,6 +255,14 @@ fun CommunityScreen(
                     Text(
                         it,
                         color = NeonGreen,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
+                }
+                (communityActionError ?: repositoryError)?.let {
+                    Text(
+                        it,
+                        color = ErrorRed,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(bottom = 10.dp),
                     )
@@ -250,22 +290,45 @@ fun CommunityScreen(
                             commentDraft = commentDrafts[post.id].orEmpty(),
                             onCommentDraftChange = { commentDrafts[post.id] = it },
                             commentError = commentError?.takeIf { it.first == post.id }?.second,
-                            onLike = { repository.setReaction(post.id, userProfile.uid, "LIKE") },
-                            onCheer = { repository.setReaction(post.id, userProfile.uid, "CHEER") },
+                            onLike = {
+                                coroutineScope.launch {
+                                    try {
+                                        repository.setReaction(post.id, userProfile.uid, "LIKE")
+                                        communityActionError = null
+                                    } catch (error: Exception) {
+                                        communityActionError = error.message
+                                            ?: "No se pudo guardar el like en Firebase."
+                                    }
+                                }
+                            },
+                            onCheer = {
+                                coroutineScope.launch {
+                                    try {
+                                        repository.setReaction(post.id, userProfile.uid, "CHEER")
+                                        communityActionError = null
+                                    } catch (error: Exception) {
+                                        communityActionError = error.message
+                                            ?: "No se pudo guardar la reacción en Firebase."
+                                    }
+                                }
+                            },
                             onComment = {
-                                try {
-                                    repository.addComment(
-                                        postId = post.id,
-                                        authorId = userProfile.uid,
-                                        authorName = displayName(userProfile),
-                                        authorRole = userProfile.role.displayName,
-                                        text = commentDrafts[post.id].orEmpty(),
-                                    )
-                                    commentDrafts[post.id] = ""
-                                    commentError = null
-                                } catch (error: IllegalArgumentException) {
-                                    commentError =
-                                        post.id to (error.message ?: "Escribe un comentario.")
+                                coroutineScope.launch {
+                                    try {
+                                        repository.addComment(
+                                            postId = post.id,
+                                            authorId = userProfile.uid,
+                                            authorName = displayName(userProfile),
+                                            authorRole = userProfile.role.displayName,
+                                            text = commentDrafts[post.id].orEmpty(),
+                                        )
+                                        commentDrafts[post.id] = ""
+                                        commentError = null
+                                        communityActionError = null
+                                    } catch (error: Exception) {
+                                        commentError =
+                                            post.id to (error.message ?: "No se pudo guardar el comentario.")
+                                    }
                                 }
                             },
                             onReportPost = { reason ->
@@ -382,6 +445,7 @@ private fun ComposerCard(
     onAddPhotos: () -> Unit,
     onRemovePhoto: (Uri) -> Unit,
     errorMessage: String?,
+    isPublishing: Boolean,
     onPublish: () -> Unit,
 ) {
     Column(
@@ -457,6 +521,7 @@ private fun ComposerCard(
             }
             Button(
                 onClick = onPublish,
+                enabled = !isPublishing,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
             ) {
@@ -466,7 +531,7 @@ private fun ComposerCard(
                     tint = DarkBackground,
                 )
                 Text(
-                    "Publicar",
+                    if (isPublishing) "Publicando..." else "Publicar",
                     color = DarkBackground,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(start = 5.dp),
@@ -736,10 +801,23 @@ private fun CommunityPhoto(uri: Uri, modifier: Modifier = Modifier) {
 
 private fun loadCommunityBitmap(context: Context, uri: Uri): Bitmap? =
     try {
-        context.contentResolver.openInputStream(uri)?.use(BitmapFactory::decodeStream)
+        if (uri.scheme == "http" || uri.scheme == "https") {
+            val request = Request.Builder().url(uri.toString()).build()
+            communityImageClient.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    response.body?.byteStream()?.use(BitmapFactory::decodeStream)
+                } else {
+                    null
+                }
+            }
+        } else {
+            context.contentResolver.openInputStream(uri)?.use(BitmapFactory::decodeStream)
+        }
     } catch (_: FileNotFoundException) {
         null
     } catch (_: SecurityException) {
+        null
+    } catch (_: java.io.IOException) {
         null
     }
 

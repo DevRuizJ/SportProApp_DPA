@@ -34,6 +34,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,7 @@ import com.dpa.sportpro.ui.theme.TextWhite
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @Composable
 fun ModerationScreen(viewerRole: UserRole, onBackClick: () -> Unit) {
@@ -138,27 +140,25 @@ fun ModerationScreen(viewerRole: UserRole, onBackClick: () -> Unit) {
                                 }
                             },
                             onDelete = {
-                                moderationAction {
-                                    when (report.targetType) {
-                                        ReportTargetType.POST ->
-                                            community.deletePost(report.targetId, viewerRole.code)
-                                        ReportTargetType.COMMENT ->
-                                            community.deleteComment(
-                                                report.targetParentId,
-                                                report.targetId,
-                                                viewerRole.code,
-                                            )
-                                        ReportTargetType.TRYOUT ->
-                                            tryouts.deleteAnnouncement(
-                                                report.targetId,
-                                                viewerRole.code,
-                                            )
-                                        ReportTargetType.OFFICIAL_ANNOUNCEMENT ->
-                                            announcements.deleteAnnouncement(
-                                                report.targetId,
-                                                viewerRole.code,
-                                            )
-                                    }
+                                when (report.targetType) {
+                                    ReportTargetType.POST ->
+                                        community.deletePost(report.targetId, viewerRole.code)
+                                    ReportTargetType.COMMENT ->
+                                        community.deleteComment(
+                                            report.targetParentId,
+                                            report.targetId,
+                                            viewerRole.code,
+                                        )
+                                    ReportTargetType.TRYOUT ->
+                                        tryouts.deleteAnnouncement(
+                                            report.targetId,
+                                            viewerRole.code,
+                                        )
+                                    ReportTargetType.OFFICIAL_ANNOUNCEMENT ->
+                                        announcements.deleteAnnouncement(
+                                            report.targetId,
+                                            viewerRole.code,
+                                        )
                                 }
                             },
                             onSuspend = {
@@ -187,9 +187,10 @@ private fun ReportReviewCard(
     targetReportCount: Int,
     isSuspended: Boolean,
     onDismiss: () -> String?,
-    onDelete: () -> String?,
+    onDelete: suspend () -> Unit,
     onSuspend: () -> String?,
 ) {
+    val coroutineScope = rememberCoroutineScope()
     var actionError by
         androidx.compose.runtime.remember(report.id) {
             androidx.compose.runtime.mutableStateOf<String?>(null)
@@ -341,8 +342,16 @@ private fun ReportReviewCard(
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            actionError = onDelete()
-                            confirmDelete = false
+                            coroutineScope.launch {
+                                try {
+                                    onDelete()
+                                    actionError = null
+                                } catch (error: Exception) {
+                                    actionError = error.message ?: "No se pudo eliminar el contenido."
+                                } finally {
+                                    confirmDelete = false
+                                }
+                            }
                         }
                     ) {
                         Text("Eliminar definitivamente", color = ErrorRed)

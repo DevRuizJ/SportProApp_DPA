@@ -32,5 +32,6 @@ data class MatchEventsUiState(
     val newAwayTeamName: String = "",
     val newStartingPlayersText: String = "",
     val newMatchError: String? = null,
+    val cloudSyncError: String? = null,
     val successMessage: String? = null,
 )

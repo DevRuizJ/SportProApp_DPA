@@ -8,6 +8,8 @@ import com.dpa.sportpro.data.model.MatchEventStatus
 import com.dpa.sportpro.data.model.MatchStatus
 import com.dpa.sportpro.data.repository.MatchEventsRepository
 import com.dpa.sportpro.data.repository.MatchEventsRepositoryImpl
+import com.dpa.sportpro.data.repository.FirestoreMatchEventService
+import com.google.firebase.FirebaseException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,7 +18,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class MatchEventsViewModel(
-    private val repository: MatchEventsRepository = MatchEventsRepositoryImpl.getInstance()
+    private val repository: MatchEventsRepository = MatchEventsRepositoryImpl.getInstance(),
+    private val firestoreService: FirestoreMatchEventService = FirestoreMatchEventService()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MatchEventsUiState())
@@ -170,11 +173,12 @@ class MatchEventsViewModel(
         _uiState.update {
             it.copy(
                 showAddEventDialog = false,
-                eventError = null,
-                successMessage =
-                    "Evento '${state.selectedEventType.displayName}' registrado a los ${minuteInt}'",
+                eventError = null
             )
         }
+        persistCurrentMatch(
+            "Evento '${state.selectedEventType.displayName}' registrado a los ${minuteInt}'."
+        )
     }
 
     fun openCorrectionDialog(event: MatchEvent, isAnnul: Boolean) {
@@ -216,12 +220,13 @@ class MatchEventsViewModel(
 
         _uiState.update {
             it.copy(
-                showCorrectionDialog = false,
-                successMessage =
-                    if (state.isAnnulAction) "Evento anulado conservando la trazabilidad."
-                    else "Evento corregido en la bitácora.",
+                showCorrectionDialog = false
             )
         }
+        persistCurrentMatch(
+            if (state.isAnnulAction) "Evento anulado y cambio guardado en Firebase."
+            else "Evento corregido y cambio guardado en Firebase."
+        )
     }
 
     fun dismissSuccessMessage() {
@@ -232,6 +237,7 @@ class MatchEventsViewModel(
         if (_uiState.value.matchStatus != MatchStatus.IN_PROGRESS) return
         repository.finishCurrentMatch((_uiState.value.timerSeconds / 60).coerceAtLeast(90))
         _uiState.update { it.copy(isTimerRunning = false) }
+        persistCurrentMatch("Partido finalizado y guardado en Firebase.")
     }
 
     fun openNewMatchDialog() {
@@ -283,10 +289,40 @@ class MatchEventsViewModel(
                     awayScore = 0,
                 )
             }
+            persistCurrentMatch("Partido creado y guardado en Firebase.")
         } catch (error: IllegalArgumentException) {
             _uiState.update {
                 it.copy(newMatchError = error.message ?: "Revisa los datos del partido.")
             }
         }
+    }
+
+    private fun persistCurrentMatch(successMessage: String) {
+        val match = repository.currentMatch.value ?: return
+        viewModelScope.launch {
+            try {
+                firestoreService.saveMatch(match)
+                match.events.forEach { firestoreService.saveMatchEvent(it, match.id) }
+                _uiState.update {
+                    it.copy(cloudSyncError = null, successMessage = successMessage)
+                }
+            } catch (error: FirebaseException) {
+                _uiState.update {
+                    it.copy(
+                        cloudSyncError = "Firebase no pudo guardar los datos del partido: ${error.message}"
+                    )
+                }
+            } catch (error: IllegalStateException) {
+                _uiState.update {
+                    it.copy(
+                        cloudSyncError = "Firebase no esta inicializado: ${error.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissCloudSyncError() {
+        _uiState.update { it.copy(cloudSyncError = null) }
     }
 }

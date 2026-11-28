@@ -89,6 +89,12 @@ class AcademyRepository(context: Context? = null) {
         }
     }
 
+    fun replaceAcademy(academy: Academy) {
+        _academiesState.update { current ->
+            current.map { if (it.id == academy.id) academy else it }
+        }
+    }
+
     fun addCategory(
         academyId: String,
         categoryName: String,

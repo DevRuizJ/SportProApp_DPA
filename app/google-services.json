@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "641508585102",
+    "project_id": "sportproapp-877b5",
+    "storage_bucket": "sportproapp-877b5.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:641508585102:android:31f643bcbcc24a449ae3df",
+        "android_client_info": {
+          "package_name": "com.dpa.sportpro"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBGBz8TXHaw4aUTVS6cmIwboJ2AeaV1RSY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

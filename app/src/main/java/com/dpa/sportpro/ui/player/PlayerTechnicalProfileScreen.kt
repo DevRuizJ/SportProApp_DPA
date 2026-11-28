@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,7 +70,10 @@ import com.dpa.sportpro.data.model.PlayerAttendanceRecord
 import com.dpa.sportpro.data.model.PlayerTechnicalProfile
 import com.dpa.sportpro.data.repository.AcademyRepository
 import com.dpa.sportpro.data.repository.AttendanceRepository
+import com.dpa.sportpro.data.repository.FirestorePlayerService
 import com.dpa.sportpro.data.repository.PlayerTechnicalProfileRepository
+import com.dpa.sportpro.data.repository.SupabaseStorageRepositoryImpl
+import com.google.firebase.FirebaseException
 import com.dpa.sportpro.model.UserRole
 import com.dpa.sportpro.ui.components.SportProInputField
 import com.dpa.sportpro.ui.theme.CardBackground
@@ -86,6 +90,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private val positionOptions =
     listOf("Arquero", "Defensa central", "Lateral", "Mediocampista", "Extremo", "Delantero")
@@ -102,6 +107,8 @@ fun PlayerTechnicalProfileScreen(
     val academyRepository = remember(context) { AcademyRepository(context.applicationContext) }
     val profileRepository = remember(context) { PlayerTechnicalProfileRepository(context.applicationContext) }
     val attendanceRepository = remember(context) { AttendanceRepository(context.applicationContext) }
+    val storageRepository = remember { SupabaseStorageRepositoryImpl() }
+    val firestorePlayerService = remember { FirestorePlayerService() }
 
     var selectedPlayerProfile by remember { mutableStateOf<PlayerTechnicalProfile?>(null) }
     var searchQuery by remember { mutableStateOf("") }
@@ -141,8 +148,22 @@ fun PlayerTechnicalProfileScreen(
                 canViewPrivateData = canViewPrivateData,
                 canManageProfile = canManageProfile,
                 onSaveProfile = { updatedProfile ->
-                    profileRepository.updateProfile(updatedProfile)
-                    selectedPlayerProfile = updatedProfile
+                    val photoUri = Uri.parse(updatedProfile.profilePhotoUri)
+                    val profileWithStoredPhoto =
+                        if (photoUri.scheme == "content" || photoUri.scheme == "file") {
+                            val imageUrl = storageRepository.uploadImage(
+                                context = context,
+                                imageUri = photoUri,
+                                fileName = "player_${updatedProfile.id}_${System.currentTimeMillis()}.jpg"
+                            ) ?: throw IOException("No se pudo leer la foto seleccionada.")
+                            updatedProfile.copy(profilePhotoUri = imageUrl)
+                        } else {
+                            updatedProfile
+                        }
+
+                    firestorePlayerService.savePlayerProfile(profileWithStoredPhoto)
+                    profileRepository.updateProfile(profileWithStoredPhoto)
+                    selectedPlayerProfile = profileWithStoredPhoto
                 },
                 onBackToRoster = { selectedPlayerProfile = null }
             )
@@ -305,11 +326,13 @@ private fun SinglePlayerDetailView(
     playerAttendance: List<PlayerAttendanceRecord>,
     canViewPrivateData: Boolean,
     canManageProfile: Boolean,
-    onSaveProfile: (PlayerTechnicalProfile) -> Unit,
+    onSaveProfile: suspend (PlayerTechnicalProfile) -> Unit,
     onBackToRoster: () -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var isEditing by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
 
     var fullName by remember(profile) { mutableStateOf(profile.fullName) }
     var dateOfBirth by remember(profile) { mutableStateOf(profile.dateOfBirth) }
@@ -484,16 +507,32 @@ private fun SinglePlayerDetailView(
                                     emergencyRelationship = emergencyRelationship,
                                     emergencyPhone = emergencyPhone.trim()
                                 )
-                                onSaveProfile(updated)
-                                formError = null
-                                isEditing = false
+                                coroutineScope.launch {
+                                    isSaving = true
+                                    try {
+                                        onSaveProfile(updated)
+                                        formError = null
+                                        isEditing = false
+                                    } catch (error: IOException) {
+                                        formError = error.message ?: "No se pudo subir la foto."
+                                    } catch (error: FirebaseException) {
+                                        formError = "Firebase no pudo guardar la ficha: ${error.message}"
+                                    } finally {
+                                        isSaving = false
+                                    }
+                                }
                             }
                         },
+                        enabled = !isSaving,
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
                         contentPadding = PaddingValues(vertical = 14.dp)
                     ) {
-                        Text("Guardar Ficha", color = DarkBackground, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (isSaving) "Guardando..." else "Guardar Ficha",
+                            color = DarkBackground,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             } else {
