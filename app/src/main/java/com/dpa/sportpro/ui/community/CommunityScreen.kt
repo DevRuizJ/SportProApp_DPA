@@ -44,6 +44,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -68,7 +69,9 @@ import com.dpa.sportpro.data.model.MatchChronicle
 import com.dpa.sportpro.data.model.ReportReason
 import com.dpa.sportpro.data.model.ReportTargetType
 import com.dpa.sportpro.data.model.UserProfile
+import com.dpa.sportpro.data.model.VerificationStatus
 import com.dpa.sportpro.data.repository.CommunityRepository
+import com.dpa.sportpro.data.repository.FirebaseVerificationRepository
 import com.dpa.sportpro.data.repository.MatchChronicleRepository
 import com.dpa.sportpro.data.repository.ModerationRepository
 import com.dpa.sportpro.data.repository.SupabaseStorageRepositoryImpl
@@ -103,6 +106,7 @@ fun CommunityScreen(
 ) {
     val context = LocalContext.current
     val repository = remember(context) { CommunityRepository.getInstance(context) }
+    val verificationRepository = remember { FirebaseVerificationRepository() }
     val storageRepository = remember { SupabaseStorageRepositoryImpl() }
     val chronicleRepository = remember(context) { MatchChronicleRepository.getInstance(context) }
     val moderation = remember(context) { ModerationRepository.getInstance(context) }
@@ -118,10 +122,28 @@ fun CommunityScreen(
     var reportFeedback by remember { mutableStateOf<String?>(null) }
     var communityActionError by remember { mutableStateOf<String?>(null) }
     var isPublishing by remember { mutableStateOf(false) }
+    var isVerified by remember(userProfile.uid) { mutableStateOf(userProfile.isVerified) }
+    var verificationStatus by remember(userProfile.uid) {
+        mutableStateOf(
+            if (userProfile.isVerified) VerificationStatus.VERIFIED
+            else VerificationStatus.NOT_REQUESTED
+        )
+    }
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val commentDrafts = remember { mutableStateMapOf<String, String>() }
     val visibleToCommunity = userProfile.role.code in setOf("ADM", "DT", "JUG", "PAD")
     val isSuspended = userProfile.uid in suspendedUsers
+    DisposableEffect(userProfile.uid) {
+        val registration = verificationRepository.listenToUserVerification(
+            userId = userProfile.uid,
+            onChange = { verified, status ->
+                isVerified = verified
+                verificationStatus = status
+            },
+            onError = { communityActionError = it }
+        )
+        onDispose { registration.remove() }
+    }
     val visiblePosts =
         remember(posts, reports) {
             posts.filterNot { moderation.isPreventivelyHidden(ReportTargetType.POST, it.id) }
@@ -189,9 +211,9 @@ fun CommunityScreen(
                         "Tu cuenta está suspendida. No puedes publicar, comentar ni reaccionar."
                     )
                     Spacer(modifier = Modifier.height(18.dp))
-                } else if (userProfile.isVerified) {
+                } else if (isVerified) {
                     ComposerCard(
-                        userProfile = userProfile,
+                        userProfile = userProfile.copy(isVerified = true),
                         text = postText,
                         onTextChange = {
                             postText = it
@@ -226,7 +248,7 @@ fun CommunityScreen(
                                             authorId = userProfile.uid,
                                             authorName = displayName(userProfile),
                                             authorRole = userProfile.role.displayName,
-                                            isVerified = userProfile.isVerified,
+                                            isVerified = isVerified,
                                             text = postText,
                                             photoUris = uploadedPhotoUrls,
                                         )
@@ -245,8 +267,25 @@ fun CommunityScreen(
                     )
                     Spacer(modifier = Modifier.height(18.dp))
                 } else {
-                    EmptyCommunity(
-                        "Tu perfil aún no está verificado. Podrás publicar cuando completes la verificación."
+                    VerificationRequestCard(
+                        status = verificationStatus,
+                        onRequest = {
+                            coroutineScope.launch {
+                                try {
+                                    verificationRepository.requestVerification(
+                                        userId = userProfile.uid,
+                                        email = userProfile.email,
+                                        names = userProfile.names,
+                                        lastNames = userProfile.lastNames,
+                                        role = userProfile.role.displayName
+                                    )
+                                    communityActionError = null
+                                } catch (error: Exception) {
+                                    communityActionError = error.message
+                                        ?: "No se pudo enviar la solicitud de verificación."
+                                }
+                            }
+                        }
                     )
                     Spacer(modifier = Modifier.height(18.dp))
                 }
@@ -437,6 +476,61 @@ private fun PublishedChronicleCard(chronicle: MatchChronicle) {
 }
 
 @Composable
+private fun VerificationRequestCard(
+    status: VerificationStatus,
+    onRequest: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(17.dp))
+            .background(CardBackground)
+            .border(1.dp, InputBorder, RoundedCornerShape(17.dp))
+            .padding(16.dp)
+    ) {
+        Text(
+            "Verificación de perfil",
+            color = TextWhite,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold
+        )
+        val message = when (status) {
+            VerificationStatus.PENDING ->
+                "Tu solicitud está pendiente de revisión por un administrador. Te habilitaremos las publicaciones cuando la apruebe."
+            VerificationStatus.REJECTED ->
+                "Tu solicitud anterior no fue aprobada. Puedes volver a solicitar la verificación."
+            VerificationStatus.VERIFIED ->
+                "Tu perfil está verificado."
+            VerificationStatus.NOT_REQUESTED ->
+                "Solicita la verificación. Un administrador revisará tu perfil antes de habilitar publicaciones."
+        }
+        Text(
+            message,
+            color = TextMuted,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            modifier = Modifier.padding(top = 7.dp)
+        )
+        if (status != VerificationStatus.PENDING && status != VerificationStatus.VERIFIED) {
+            Button(
+                onClick = onRequest,
+                modifier = Modifier.padding(top = 12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen)
+            ) {
+                Text(
+                    if (status == VerificationStatus.REJECTED) {
+                        "Solicitar nuevamente"
+                    } else {
+                        "Solicitar verificación"
+                    },
+                    color = DarkBackground,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ComposerCard(
     userProfile: UserProfile,
     text: String,
@@ -569,7 +663,7 @@ private fun CommunityPostCard(
     ) {
         Column(modifier = Modifier.padding(15.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                UserAvatar(post.authorName, Modifier.size(42.dp), verified = true)
+                UserAvatar(post.authorName, Modifier.size(42.dp), verified = false)
                 Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(

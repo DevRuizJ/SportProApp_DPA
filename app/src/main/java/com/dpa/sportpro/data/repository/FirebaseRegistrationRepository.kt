@@ -33,6 +33,9 @@ class FirebaseRegistrationRepository(
         birthDateMillis: Long?,
         isMinor: Boolean
     ) {
+        require(role != UserRole.ADMIN) {
+            "Las cuentas de administrador deben ser habilitadas por el propietario del proyecto."
+        }
         val user = auth.createUserWithEmailAndPassword(email, password).await().user
             ?: error("Firebase Auth no devolvio el usuario creado.")
         val userData = mapOf(
@@ -46,7 +49,8 @@ class FirebaseRegistrationRepository(
             "birthDateMillis" to birthDateMillis,
             "isMinor" to isMinor,
             "isActive" to true,
-            "isVerified" to user.isEmailVerified,
+            "isVerified" to false,
+            "verificationStatus" to "NOT_REQUESTED",
             "createdAt" to FieldValue.serverTimestamp()
         )
         firestore.collection("users").document(user.uid).set(userData).await()

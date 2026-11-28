@@ -107,7 +107,7 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                UserRole.entries.forEach { role ->
+                UserRole.entries.filterNot { it == UserRole.ADMIN }.forEach { role ->
                     val isSelected = uiState.selectedRole == role
                     RoleChip(
                         role = role,

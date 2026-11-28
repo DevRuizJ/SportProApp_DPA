@@ -53,7 +53,7 @@ class CommunityRepository private constructor(
         photoUris: List<String>,
     ) {
         requireNotSuspended(authorId)
-        require(isVerified) { "Solo los perfiles verificados pueden publicar." }
+        require(isVerified) { "El perfil debe ser verificado por un administrador para publicar." }
         require(authorId.isNotBlank()) { "Inicia sesión para publicar." }
         require(text.isNotBlank() || photoUris.isNotEmpty()) {
             "Escribe un mensaje o selecciona al menos una fotografía."

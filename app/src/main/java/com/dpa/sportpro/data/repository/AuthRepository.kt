@@ -5,6 +5,8 @@ import com.dpa.sportpro.model.UserRole
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import com.google.firebase.FirebaseException
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
 
 sealed class AuthResult {
@@ -22,6 +24,12 @@ class AuthRepositoryImpl : AuthRepository {
     private val firebaseAuth: FirebaseAuth? =
         try {
             FirebaseAuth.getInstance()
+        } catch (e: Exception) {
+            null
+        }
+    private val firestore: FirebaseFirestore? =
+        try {
+            FirebaseFirestore.getInstance()
         } catch (e: Exception) {
             null
         }
@@ -65,15 +73,25 @@ class AuthRepositoryImpl : AuthRepository {
                 val result = firebaseAuth.signInWithEmailAndPassword(email, password).await()
                 val firebaseUser = result.user
                 if (firebaseUser != null) {
-                    val role = determineRoleFromEmail(email)
+                    val userData = firestore
+                        ?.collection("users")
+                        ?.document(firebaseUser.uid)
+                        ?.get()
+                        ?.await()
+                        ?.data
+                        .orEmpty()
+                    val role = (userData["role"] as? String)
+                        ?.let(UserRole::fromCode)
+                        ?: determineRoleFromEmail(email)
                     return AuthResult.Success(
                         UserProfile(
                             uid = firebaseUser.uid,
                             email = firebaseUser.email ?: email,
-                            names = firebaseUser.displayName ?: "Usuario",
-                            lastNames = "",
+                            names = userData["names"] as? String
+                                ?: firebaseUser.displayName ?: "Usuario",
+                            lastNames = userData["lastNames"] as? String ?: "",
                             role = role,
-                            isVerified = firebaseUser.isEmailVerified,
+                            isVerified = userData["isVerified"] as? Boolean ?: false,
                         )
                     )
                 }
@@ -81,8 +99,10 @@ class AuthRepositoryImpl : AuthRepository {
                 return AuthResult.Error("Correo electrónico no registrado o cuenta deshabilitada.")
             } catch (e: FirebaseAuthInvalidCredentialsException) {
                 return AuthResult.Error("Correo electrónico o contraseña incorrectos.")
+            } catch (e: FirebaseException) {
+                return AuthResult.Error("No se pudo cargar el perfil de Firebase: ${e.message}")
             } catch (e: Exception) {
-                return authenticateWithMockOrFallback(email, password)
+                return AuthResult.Error("No se pudo cargar el perfil: ${e.message}")
             }
         }
 

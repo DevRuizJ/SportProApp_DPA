@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,8 +47,10 @@ import androidx.compose.ui.unit.sp
 import com.dpa.sportpro.data.model.ContentReport
 import com.dpa.sportpro.data.model.ReportStatus
 import com.dpa.sportpro.data.model.ReportTargetType
+import com.dpa.sportpro.data.model.VerificationRequest
 import com.dpa.sportpro.data.repository.AnnouncementRepository
 import com.dpa.sportpro.data.repository.CommunityRepository
+import com.dpa.sportpro.data.repository.FirebaseVerificationRepository
 import com.dpa.sportpro.data.repository.ModerationRepository
 import com.dpa.sportpro.data.repository.TryoutRepository
 import com.dpa.sportpro.model.UserRole
@@ -58,6 +61,7 @@ import com.dpa.sportpro.ui.theme.InputBorder
 import com.dpa.sportpro.ui.theme.NeonGreen
 import com.dpa.sportpro.ui.theme.TextMuted
 import com.dpa.sportpro.ui.theme.TextWhite
+import com.google.firebase.auth.FirebaseAuth
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,8 +74,34 @@ fun ModerationScreen(viewerRole: UserRole, onBackClick: () -> Unit) {
     val community = remember(context) { CommunityRepository.getInstance(context) }
     val announcements = remember(context) { AnnouncementRepository.getInstance(context) }
     val tryouts = remember(context) { TryoutRepository.getInstance(context) }
+    val verificationRepository = remember { FirebaseVerificationRepository() }
     val reports by moderation.reports.collectAsState()
     val suspendedUsers by moderation.suspendedUserIds.collectAsState()
+    var verificationRequests by remember { mutableStateOf<List<VerificationRequest>>(emptyList()) }
+    val adminId = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
+    var verificationError by remember(adminId) {
+        mutableStateOf(
+            if (viewerRole == UserRole.ADMIN && adminId.isBlank()) {
+                "La sesión de administrador no está autenticada en Firebase."
+            } else {
+                null
+            }
+        )
+    }
+    DisposableEffect(viewerRole, adminId) {
+        if (viewerRole == UserRole.ADMIN && adminId.isNotBlank()) {
+            val registration = verificationRepository.listenToPendingRequests(
+                onChange = {
+                    verificationRequests = it
+                    verificationError = null
+                },
+                onError = { verificationError = it }
+            )
+            onDispose { registration.remove() }
+        } else {
+            onDispose { }
+        }
+    }
     val pendingReports =
         reports
             .filter { it.status == ReportStatus.PENDING }
@@ -101,6 +131,42 @@ fun ModerationScreen(viewerRole: UserRole, onBackClick: () -> Unit) {
             if (viewerRole != UserRole.ADMIN) {
                 ModerationMessage("Solo Administradores pueden acceder a este panel.")
             } else {
+                Text(
+                    "Solicitudes de verificación (${verificationRequests.size})",
+                    color = NeonGreen,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                verificationError?.let {
+                    Text(it, color = ErrorRed, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                if (verificationRequests.isEmpty()) {
+                    ModerationMessage("No hay solicitudes de verificación pendientes.")
+                } else {
+                    verificationRequests.forEach { request ->
+                        VerificationRequestReviewCard(
+                            request = request,
+                            onApprove = {
+                                verificationRepository.approveRequest(
+                                    userId = request.userId,
+                                    adminId = adminId,
+                                    adminRole = viewerRole.code
+                                )
+                            },
+                            onReject = {
+                                verificationRepository.rejectRequest(
+                                    userId = request.userId,
+                                    adminId = adminId,
+                                    adminRole = viewerRole.code
+                                )
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                }
+                Spacer(modifier = Modifier.height(18.dp))
                 Row(
                     modifier =
                         Modifier.fillMaxWidth()
@@ -176,6 +242,86 @@ fun ModerationScreen(viewerRole: UserRole, onBackClick: () -> Unit) {
                     color = TextMuted,
                     fontSize = 12.sp,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerificationRequestReviewCard(
+    request: VerificationRequest,
+    onApprove: suspend () -> Unit,
+    onReject: suspend () -> Unit,
+) {
+    val coroutineScope = rememberCoroutineScope()
+    var isProcessing by remember(request.userId) { mutableStateOf(false) }
+    var actionError by remember(request.userId) { mutableStateOf<String?>(null) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = CardBackground)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .border(1.dp, InputBorder, RoundedCornerShape(14.dp))
+                .padding(14.dp)
+        ) {
+            Text(
+                listOf(request.names, request.lastNames).filter(String::isNotBlank).joinToString(" ")
+                    .ifBlank { request.email },
+                color = TextWhite,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+            ReviewDetail("Correo", request.email)
+            ReviewDetail("Rol", request.role)
+            actionError?.let {
+                Text(it, color = ErrorRed, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        coroutineScope.launch {
+                            isProcessing = true
+                            try {
+                                onApprove()
+                                actionError = null
+                            } catch (error: Exception) {
+                                actionError = error.message ?: "No se pudo aprobar la solicitud."
+                            } finally {
+                                isProcessing = false
+                            }
+                        }
+                    },
+                    enabled = !isProcessing,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen)
+                ) {
+                    Text("Aprobar", color = DarkBackground, fontWeight = FontWeight.Bold)
+                }
+                TextButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            isProcessing = true
+                            try {
+                                onReject()
+                                actionError = null
+                            } catch (error: Exception) {
+                                actionError = error.message ?: "No se pudo rechazar la solicitud."
+                            } finally {
+                                isProcessing = false
+                            }
+                        }
+                    },
+                    enabled = !isProcessing,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Rechazar", color = ErrorRed)
+                }
             }
         }
     }
