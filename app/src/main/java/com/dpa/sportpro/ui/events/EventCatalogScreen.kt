@@ -67,7 +67,7 @@ private val defaultCategories = listOf("Sub-10", "Sub-12", "Sub-15", "Sub-17", "
 fun EventCatalogScreen(viewerRole: UserRole, onBackClick: () -> Unit) {
     val context = LocalContext.current
     val repository = remember(context) { MatchEventCatalogRepository(context.applicationContext) }
-    val academyRepository = remember(context) { AcademyRepository(context.applicationContext) }
+    val academyRepository = remember(context) { AcademyRepository.getInstance(context.applicationContext) }
     val categories =
         remember(academyRepository.academies) {
             (academyRepository.academies.flatMap { academy -> academy.categories.map { it.name } } +

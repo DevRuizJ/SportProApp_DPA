@@ -105,7 +105,7 @@ fun TrainingPlannerScreen(viewerRole: UserRole, viewerName: String, onBackClick:
     val context = LocalContext.current
     val sessionRepository =
         remember(context) { TrainingSessionRepository(context.applicationContext) }
-    val academyRepository = remember(context) { AcademyRepository(context.applicationContext) }
+    val academyRepository = remember(context) { AcademyRepository.getInstance(context.applicationContext) }
     val coachCategories =
         remember(academyRepository.academies, viewerName) {
             academyRepository.academies

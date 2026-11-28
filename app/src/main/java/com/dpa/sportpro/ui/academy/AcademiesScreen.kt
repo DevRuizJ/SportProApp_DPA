@@ -34,8 +34,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,38 +44,54 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.dpa.sportpro.data.model.Academy
 import com.dpa.sportpro.data.model.AcademyCategory
 import com.dpa.sportpro.data.repository.AcademyRepository
+import com.dpa.sportpro.data.repository.FirestoreAcademyService
+import com.dpa.sportpro.data.repository.SupabaseStorageRepositoryImpl
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
 import com.dpa.sportpro.ui.theme.InputBorder
 import com.dpa.sportpro.ui.theme.NeonGreen
 import com.dpa.sportpro.ui.theme.TextMuted
 import com.dpa.sportpro.ui.theme.TextWhite
+import java.io.IOException
+import java.util.UUID
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.launch
 
 private data class CategoryDraft(val name: String = "", val coachName: String = "")
 
-private val availableCoaches = listOf("Carlos Gómez")
-
 @Composable
-fun AcademiesScreen(onBackClick: () -> Unit) {
+fun AcademiesScreen(
+    onBackClick: () -> Unit,
+    canManage: Boolean = false,
+) {
     val context = LocalContext.current
-    val repository = remember(context) { AcademyRepository(context.applicationContext) }
+    val repository = remember(context) { AcademyRepository.getInstance(context.applicationContext) }
+    val firestoreAcademyService = remember { FirestoreAcademyService() }
+    val storageRepository = remember { SupabaseStorageRepositoryImpl() }
+    val academies by repository.academiesState.collectAsState()
+    val repositoryLoadError by repository.loadError.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var successMessage by remember { mutableStateOf<String?>(null) }
 
     Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -121,9 +135,17 @@ fun AcademiesScreen(onBackClick: () -> Unit) {
                 )
 
                 Spacer(modifier = Modifier.height(22.dp))
+                repositoryLoadError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                successMessage?.let {
+                    Text(it, color = NeonGreen)
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
 
                 val filteredAcademies =
-                    repository.academies.filter {
+                    academies.filter {
                         it.name.contains(searchQuery, ignoreCase = true) ||
                             it.categories.any { category ->
                                 category.name.contains(searchQuery, ignoreCase = true)
@@ -148,7 +170,8 @@ fun AcademiesScreen(onBackClick: () -> Unit) {
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            if (searchQuery.isBlank()) "Usa + para registrar la primera."
+                            if (searchQuery.isBlank() && canManage) "Usa + para registrar la primera."
+                            else if (searchQuery.isBlank()) "Aún no hay academias disponibles."
                             else "Prueba con otro nombre o categoría.",
                             color = TextMuted,
                             modifier = Modifier.padding(top = 6.dp),
@@ -167,14 +190,16 @@ fun AcademiesScreen(onBackClick: () -> Unit) {
                 }
             }
 
-            FloatingActionButton(
-                onClick = { showCreateDialog = true },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 24.dp),
-                containerColor = NeonGreen,
-                contentColor = DarkBackground,
-                shape = CircleShape,
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Registrar academia")
+            if (canManage) {
+                FloatingActionButton(
+                    onClick = { showCreateDialog = true },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 24.dp),
+                    containerColor = NeonGreen,
+                    contentColor = DarkBackground,
+                    shape = CircleShape,
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Registrar academia")
+                }
             }
         }
     }
@@ -182,9 +207,26 @@ fun AcademiesScreen(onBackClick: () -> Unit) {
     if (showCreateDialog) {
         CreateAcademyDialog(
             onDismiss = { showCreateDialog = false },
-            onSave = { name, crestUri, venue, description, categories ->
-                repository.addAcademy(name, crestUri, venue, description, categories)
-                showCreateDialog = false
+            onSave = { name, selectedImage, venue, description, categories ->
+                val imageFileName = "academy_${UUID.randomUUID()}.jpg"
+                val imageUrl = storageRepository.uploadImage(
+                    context = context,
+                    imageUri = selectedImage,
+                    fileName = imageFileName
+                ) ?: throw IOException("No se pudo leer la imagen seleccionada.")
+                val academyId = UUID.randomUUID().toString()
+                val academy = Academy(
+                    id = academyId,
+                    name = name.trim(),
+                    shieldUrl = imageUrl,
+                    crestUri = imageUrl,
+                    venue = venue.trim(),
+                    mainVenue = venue.trim(),
+                    description = description.trim(),
+                    categories = categories
+                )
+                firestoreAcademyService.saveAcademy(academy)
+                successMessage = "Academia ${academy.name} guardada en Firebase."
             },
         )
     }
@@ -206,13 +248,21 @@ private fun AcademyCard(academy: Academy) {
                             .border(1.dp, InputBorder, RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        Icons.Default.Shield,
-                        contentDescription =
-                            if (academy.crestUri.isNotBlank()) "Escudo seleccionado" else "Escudo",
-                        tint = NeonGreen,
-                        modifier = Modifier.size(30.dp),
-                    )
+                    if (academy.shieldUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = academy.shieldUrl,
+                            contentDescription = "Escudo de ${academy.name}",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.Shield,
+                            contentDescription = "Escudo",
+                            tint = NeonGreen,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
                 }
                 Column(modifier = Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
                     Text(
@@ -299,14 +349,16 @@ private fun AcademyCard(academy: Academy) {
 @Composable
 private fun CreateAcademyDialog(
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, List<AcademyCategory>) -> Unit,
+    onSave: suspend (String, Uri, String, String, List<AcademyCategory>) -> Unit,
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
     var venue by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var crestUri by remember { mutableStateOf("") }
     var formError by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
     val categories = remember { mutableStateListOf(CategoryDraft()) }
     val imagePicker =
         rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument()) {
@@ -326,7 +378,7 @@ private fun CreateAcademyDialog(
         }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         containerColor = CardBackground,
         title = { Text("Registrar academia", color = TextWhite, fontWeight = FontWeight.Bold) },
         text = {
@@ -347,7 +399,7 @@ private fun CreateAcademyDialog(
                     onClick = { imagePicker.launch(arrayOf("image/*")) },
                 )
                 Text(
-                    "Modo de prueba: la imagen queda vinculada localmente. La carga a Cloud Storage requiere configurar Firebase.",
+                    "El escudo se subirá a Supabase Storage y su URL quedará guardada en Firebase.",
                     color = TextMuted,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
@@ -389,30 +441,64 @@ private fun CreateAcademyDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val completeCategories =
-                        categories.map { AcademyCategory(it.name.trim(), it.coachName) }
+                    val completeCategories = categories.mapIndexed { index, category ->
+                        AcademyCategory(
+                            id = "cat_${UUID.randomUUID()}_$index",
+                            name = category.name.trim(),
+                            coachName = category.coachName.trim()
+                        )
+                    }
                     val hasValidInput =
                         name.isNotBlank() &&
                             venue.isNotBlank() &&
                             description.isNotBlank() &&
                             crestUri.isNotBlank() &&
                             completeCategories.isNotEmpty() &&
-                            completeCategories.all {
-                                it.name.isNotBlank() && it.coachName.isNotBlank()
-                            }
+                            completeCategories.all { it.name.isNotBlank() }
                     if (hasValidInput) {
-                        onSave(name, crestUri, venue, description, completeCategories)
+                        val selectedImage = Uri.parse(crestUri)
+                        coroutineScope.launch {
+                            isSaving = true
+                            formError = null
+                            try {
+                                onSave(
+                                    name,
+                                    selectedImage,
+                                    venue,
+                                    description,
+                                    completeCategories
+                                )
+                                onDismiss()
+                            } catch (error: IOException) {
+                                formError = error.message
+                                    ?: "No se pudo subir el escudo a Supabase."
+                            } catch (error: FirebaseFirestoreException) {
+                                formError = "Firebase no guardó la academia: ${error.message}"
+                            } catch (error: IllegalStateException) {
+                                formError = "Firebase no está inicializado: ${error.message}"
+                            } finally {
+                                isSaving = false
+                            }
+                        }
                     } else {
                         formError =
-                            "Completa los datos, selecciona el escudo y asigna un DT a cada categoría."
+                            "Completa los datos, selecciona el escudo y asigna nombre a cada categoría."
                     }
                 },
+                enabled = !isSaving,
                 colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
             ) {
-                Text("Guardar academia", color = DarkBackground)
+                Text(
+                    if (isSaving) "Guardando..." else "Guardar academia",
+                    color = DarkBackground
+                )
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = TextMuted) } },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isSaving) {
+                Text("Cancelar", color = TextMuted)
+            }
+        },
     )
 }
 
@@ -423,7 +509,6 @@ private fun CategoryInput(
     onCategoryChange: (CategoryDraft) -> Unit,
     onRemove: () -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
     Column(
         modifier =
             Modifier.fillMaxWidth()
@@ -444,24 +529,11 @@ private fun CategoryInput(
                 TextButton(onClick = onRemove) { Text("Quitar", color = TextMuted) }
             }
         }
-        Box {
-            OutlinedButtonLike(
-                text = category.coachName.ifBlank { "Seleccionar director técnico" },
-                icon = Icons.Default.PersonAdd,
-                onClick = { expanded = true },
-            )
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                availableCoaches.forEach { coach ->
-                    DropdownMenuItem(
-                        text = { Text(coach) },
-                        onClick = {
-                            onCategoryChange(category.copy(coachName = coach))
-                            expanded = false
-                        },
-                    )
-                }
-            }
-        }
+        AcademyInput(
+            value = category.coachName,
+            onValueChange = { onCategoryChange(category.copy(coachName = it)) },
+            label = "Director técnico (opcional)"
+        )
     }
 }
 

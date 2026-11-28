@@ -46,12 +46,18 @@ class SupabaseStorageRepositoryImpl(
 
         val encodedFileName = encodePathSegment(fileName)
         val uploadUrl = "$supabaseUrl/storage/v1/object/$bucketName/$encodedFileName"
-        val request = Request.Builder()
+        
+        val requestBuilder = Request.Builder()
             .url(uploadUrl)
             .post(imageBytes.toRequestBody(mimeType.toMediaType()))
             .addHeader("apikey", anonKey)
             .addHeader("x-upsert", "true")
-            .build()
+
+        if (anonKey.startsWith("eyJ")) {
+            requestBuilder.addHeader("Authorization", "Bearer $anonKey")
+        }
+
+        val request = requestBuilder.build()
 
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
@@ -64,11 +70,16 @@ class SupabaseStorageRepositoryImpl(
 
     override suspend fun verifyImageExists(fileName: String): Boolean = withContext(Dispatchers.IO) {
         val publicUrl = "$supabaseUrl/storage/v1/object/public/$bucketName/${encodePathSegment(fileName)}"
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url(publicUrl)
             .head()
             .addHeader("apikey", anonKey)
-            .build()
+
+        if (anonKey.startsWith("eyJ")) {
+            requestBuilder.addHeader("Authorization", "Bearer $anonKey")
+        }
+
+        val request = requestBuilder.build()
 
         httpClient.newCall(request).execute().use { response -> response.isSuccessful }
     }
@@ -78,7 +89,7 @@ class SupabaseStorageRepositoryImpl(
 
     companion object {
         const val SUPABASE_URL = "https://hlbqygympxnckahjnqkp.supabase.co"
-        const val SUPABASE_ANON_KEY = "sb_publishable_fCdTtZB6jRDxU3-TZQ9xBA_1iB-Hkou"
+        const val SUPABASE_ANON_KEY = "sb_publishable_fCdTtZB6jRDxU3T-ZQ9xBA_1iB-Hkou"
         const val BUCKET_NAME = "SportProIMG"
     }
 }

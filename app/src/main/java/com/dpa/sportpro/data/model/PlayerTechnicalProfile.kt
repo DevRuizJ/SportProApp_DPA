@@ -6,6 +6,15 @@ data class PhysicalMeasurement(
     val recordedAt: Long,
 )
 
+data class RegisteredPlayer(
+    val id: String,
+    val fullName: String,
+    val email: String,
+    val academyId: String,
+    val academyName: String,
+    val birthDate: String,
+)
+
 data class PlayerTechnicalProfile(
     val id: String = "",
     val fullName: String,

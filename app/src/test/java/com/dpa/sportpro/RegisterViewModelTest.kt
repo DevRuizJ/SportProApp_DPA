@@ -39,6 +39,8 @@ class RegisterViewModelTest {
             names: String,
             lastNames: String,
             role: UserRole,
+            academyId: String,
+            academyName: String,
             birthDate: String,
             birthDateMillis: Long?,
             isMinor: Boolean,
@@ -146,7 +148,12 @@ class RegisterViewModelTest {
         viewModel.onNamesChanged("Mateo")
         viewModel.onLastNamesChanged("Silva")
         viewModel.onEmailChanged("mateo.silva@sportpro.com")
+        viewModel.onAcademySelected("academy-1", "SportPro FC")
         viewModel.onBirthDateSelected(minorCalendar.timeInMillis)
+        viewModel.onGuardianNameChanged("Ana Pérez")
+        viewModel.onGuardianEmailChanged("ana.perez@example.com")
+        viewModel.onGuardianPhoneChanged("+51 999 111 222")
+        viewModel.onGuardianRelationshipChanged("Madre")
         viewModel.onPasswordChanged("SportPro2026")
         viewModel.onConfirmPasswordChanged("SportPro2026")
 

@@ -13,6 +13,8 @@ interface UserRegistrationRepository {
         names: String,
         lastNames: String,
         role: UserRole,
+        academyId: String,
+        academyName: String,
         birthDate: String,
         birthDateMillis: Long?,
         isMinor: Boolean,
@@ -37,6 +39,8 @@ class FirebaseRegistrationRepository(
         names: String,
         lastNames: String,
         role: UserRole,
+        academyId: String,
+        academyName: String,
         birthDate: String,
         birthDateMillis: Long?,
         isMinor: Boolean,
@@ -55,6 +59,11 @@ class FirebaseRegistrationRepository(
         val normalizedEmail = email.trim().lowercase()
         if (role == UserRole.PARENT) {
             require(!isMinor) { "El apoderado debe ser mayor de edad." }
+        }
+        if (role == UserRole.PLAYER || role == UserRole.PARENT) {
+            require(academyId.isNotBlank() && academyName.isNotBlank()) {
+                "Selecciona el club al que perteneces."
+            }
         }
         if (role == UserRole.PLAYER && isMinor) {
             require(
@@ -80,6 +89,8 @@ class FirebaseRegistrationRepository(
             "lastNames" to lastNames,
             "role" to role.code,
             "roleName" to role.displayName,
+            "academyId" to academyId,
+            "academyName" to academyName.trim(),
             "birthDate" to birthDate,
             "birthDateMillis" to birthDateMillis,
             "isMinor" to isMinor,

@@ -268,7 +268,10 @@ fun SportProNavGraph(
         }
 
         composable(route = Screen.Academies.route) {
-            AcademiesScreen(onBackClick = { navController.popBackStack() })
+            AcademiesScreen(
+                onBackClick = { navController.popBackStack() },
+                canManage = activeUser?.role == UserRole.ADMIN
+            )
         }
 
         composable(

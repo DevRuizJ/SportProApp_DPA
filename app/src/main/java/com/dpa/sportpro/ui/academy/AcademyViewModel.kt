@@ -110,13 +110,10 @@ class AcademyViewModel(
             categories = emptyList()
         )
 
-        repository.addAcademy(newAcademy)
-
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
             try {
                 firestoreAcademyService.saveAcademy(newAcademy)
-                repository.addAcademy(newAcademy)
                 _uiState.update {
                     it.copy(
                         academyName = "",

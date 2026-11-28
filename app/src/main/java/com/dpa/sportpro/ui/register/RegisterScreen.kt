@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dpa.sportpro.model.UserRole
+import com.dpa.sportpro.data.repository.AcademyRepository
+import com.dpa.sportpro.ui.components.AcademySelector
 import com.dpa.sportpro.ui.components.RoleChip
 import com.dpa.sportpro.ui.components.FamilyRelationshipDropdown
 import com.dpa.sportpro.ui.components.SportProInputField
@@ -63,6 +65,11 @@ import com.dpa.sportpro.ui.theme.TextWhite
 @Composable
 fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin: () -> Unit = {}) {
     val uiState by viewModel.uiState.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val academyRepository = remember(context) {
+        AcademyRepository.getInstance(context.applicationContext)
+    }
+    val academies by academyRepository.academiesState.collectAsState()
     var showDatePicker by remember { mutableStateOf(false) }
     var isPasswordVisible by remember { mutableStateOf(false) }
     var isConfirmPasswordVisible by remember { mutableStateOf(false) }
@@ -161,6 +168,28 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
                 keyboardOptions =
                     KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
             )
+
+            if (uiState.selectedRole == UserRole.PLAYER ||
+                uiState.selectedRole == UserRole.PARENT
+            ) {
+                Spacer(modifier = Modifier.height(16.dp))
+                AcademySelector(
+                    academies = academies,
+                    selectedAcademyId = uiState.selectedAcademyId,
+                    errorMessage = uiState.academyError,
+                    onAcademySelected = {
+                        viewModel.onAcademySelected(it.id, it.name)
+                    }
+                )
+                if (academies.isEmpty()) {
+                    Text(
+                        text = "Aún no hay clubes disponibles. El administrador debe registrarlos en Configuración de Equipos.",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 5.dp, start = 4.dp)
+                    )
+                }
+            }
 
             // Conditional Fecha de Nacimiento field for JUG & PAD
             if (uiState.selectedRole?.requiresBirthDate == true) {

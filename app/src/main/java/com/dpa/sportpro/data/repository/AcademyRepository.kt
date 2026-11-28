@@ -4,7 +4,6 @@ import android.content.Context
 import com.dpa.sportpro.data.model.Academy
 import com.dpa.sportpro.data.model.AcademyCategory
 import com.dpa.sportpro.data.model.UserProfile
-import com.dpa.sportpro.model.UserRole
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,35 +11,27 @@ import kotlinx.coroutines.flow.update
 
 class AcademyRepository(context: Context? = null) {
 
-    private val availableCoachesList = listOf(
-        UserProfile("coach_1", "carlos.gomez@sportpro.com", "Carlos", "Gómez", UserRole.COACH),
-        UserProfile("coach_2", "roberto.perez@sportpro.com", "Roberto", "Pérez", UserRole.COACH),
-        UserProfile("coach_3", "luis.martinez@sportpro.com", "Luis", "Martínez", UserRole.COACH)
-    )
+    private val _academiesState = MutableStateFlow<List<Academy>>(emptyList())
+    private val _loadError = MutableStateFlow<String?>(null)
+    private val firestoreService = FirestoreAcademyService()
 
-    private val _academiesState = MutableStateFlow(
-        listOf(
-            Academy(
-                id = "acad_1",
-                name = "SportPro FC",
-                shieldUrl = "https://example.com/shield.png",
-                crestUri = "https://example.com/shield.png",
-                mainVenue = "Sede Central Lima Norte",
-                venue = "Sede Central Lima Norte",
-                description = "Academia de fútbol alto rendimiento para jóvenes talentos.",
-                categories = listOf(
-                    AcademyCategory("cat_1", "Sub-10", "coach_1", "Carlos Gómez"),
-                    AcademyCategory("cat_2", "Sub-15", "coach_2", "Roberto Pérez"),
-                    AcademyCategory("cat_3", "Primera División", "coach_3", "Luis Martínez")
-                )
-            )
-        )
+    private val academyListenerRegistration = firestoreService.listenToAcademies(
+        onChange = {
+            _academiesState.value = it
+            _loadError.value = null
+        },
+        onError = { _loadError.value = it }
     )
 
     val academiesState: StateFlow<List<Academy>> = _academiesState.asStateFlow()
+    val loadError: StateFlow<String?> = _loadError.asStateFlow()
 
     val academies: List<Academy>
         get() = _academiesState.value
+
+    fun replaceAll(academies: List<Academy>) {
+        _academiesState.value = academies
+    }
 
     fun addAcademy(
         name: String,
@@ -118,7 +109,7 @@ class AcademyRepository(context: Context? = null) {
         }
     }
 
-    fun getAvailableCoaches(): List<UserProfile> = availableCoachesList
+    fun getAvailableCoaches(): List<UserProfile> = emptyList()
 
     companion object {
         @Volatile

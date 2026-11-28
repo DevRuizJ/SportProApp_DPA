@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import com.dpa.sportpro.data.model.PlayerAttendanceRecord
 import com.dpa.sportpro.data.model.LinkedPlayer
 import com.dpa.sportpro.data.model.PlayerTechnicalProfile
+import com.dpa.sportpro.data.model.RegisteredPlayer
 import com.dpa.sportpro.data.repository.AcademyRepository
 import com.dpa.sportpro.data.repository.AttendanceRepository
 import com.dpa.sportpro.data.repository.FamilyLinkRepository
@@ -114,9 +115,15 @@ fun PlayerTechnicalProfileScreen(
         )
         return
     }
+    if (viewerRole == UserRole.ADMIN) {
+        AdminPlayerRosterScreen(onBackClick = onBackClick)
+        return
+    }
 
     val context = LocalContext.current
-    val academyRepository = remember(context) { AcademyRepository(context.applicationContext) }
+    val academyRepository = remember(context) {
+        AcademyRepository.getInstance(context.applicationContext)
+    }
     val profileRepository = remember(context) { PlayerTechnicalProfileRepository(context.applicationContext) }
     val attendanceRepository = remember(context) { AttendanceRepository(context.applicationContext) }
     val storageRepository = remember { SupabaseStorageRepositoryImpl() }
@@ -179,6 +186,132 @@ fun PlayerTechnicalProfileScreen(
                 },
                 onBackToRoster = { selectedPlayerProfile = null }
             )
+        }
+    }
+}
+
+@Composable
+private fun AdminPlayerRosterScreen(
+    onBackClick: () -> Unit,
+) {
+    val playerService = remember { FirestorePlayerService() }
+    var players by remember { mutableStateOf<List<RegisteredPlayer>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(playerService) {
+        val registration = playerService.listenToRegisteredPlayers(
+            onChange = {
+                players = it
+                isLoading = false
+                errorMessage = null
+            },
+            onError = {
+                errorMessage = it
+                isLoading = false
+            }
+        )
+        onDispose { registration.remove() }
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 20.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBackClick, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Volver",
+                        tint = TextWhite
+                    )
+                }
+                Text(
+                    text = "Ficha técnica de jugadores",
+                    color = TextWhite,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Jugadores registrados en Firebase, agrupados por club.",
+                color = TextMuted,
+                fontSize = 13.sp
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            when {
+                errorMessage != null -> Text(
+                    text = errorMessage.orEmpty(),
+                    color = ErrorRed,
+                    fontSize = 13.sp
+                )
+                isLoading -> Text("Cargando jugadores...", color = TextMuted)
+                players.isEmpty() -> Text(
+                    "No hay jugadores registrados en Firebase.",
+                    color = TextMuted
+                )
+                else -> {
+                    players
+                        .groupBy { it.academyName.ifBlank { "Sin club asignado" } }
+                        .toSortedMap()
+                        .forEach { (academyName, clubPlayers) ->
+                            Text(
+                                "$academyName (${clubPlayers.size})",
+                                color = NeonGreen,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                            clubPlayers
+                                .sortedBy { it.fullName.lowercase(Locale.ROOT) }
+                                .forEach { player ->
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 10.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = CardBackground
+                                        )
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(14.dp)
+                                        ) {
+                                            Text(
+                                                player.fullName.ifBlank { "Jugador" },
+                                                color = TextWhite,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            if (player.email.isNotBlank()) {
+                                                Text(
+                                                    player.email,
+                                                    color = TextMuted,
+                                                    fontSize = 13.sp
+                                                )
+                                            }
+                                            if (player.birthDate.isNotBlank()) {
+                                                Text(
+                                                    "Fecha de nacimiento: ${player.birthDate}",
+                                                    color = TextMuted,
+                                                    fontSize = 13.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
         }
     }
 }

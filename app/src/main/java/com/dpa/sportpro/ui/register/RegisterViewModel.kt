@@ -52,6 +52,16 @@ class RegisterViewModel(
         _uiState.update { it.copy(email = email, emailError = null) }
     }
 
+    fun onAcademySelected(id: String, name: String) {
+        _uiState.update {
+            it.copy(
+                selectedAcademyId = id,
+                selectedAcademyName = name,
+                academyError = null
+            )
+        }
+    }
+
     fun onBirthDateSelected(timeInMillis: Long) {
         val dateFormat = SimpleDateFormat("dd 'de' MMMM, yyyy", Locale("es", "ES"))
         val formattedDate = dateFormat.format(Date(timeInMillis))
@@ -154,6 +164,14 @@ class RegisterViewModel(
                 "Ingrese un correo electrónico válido."
             } else null
 
+        val academyError =
+            if ((state.selectedRole == UserRole.PLAYER || state.selectedRole == UserRole.PARENT) &&
+                state.selectedAcademyId.isBlank()
+            ) {
+                isValid = false
+                "Selecciona el club al que perteneces."
+            } else null
+
         val birthDateError =
             if (state.selectedRole?.requiresBirthDate == true && state.birthDate.isBlank()) {
                 isValid = false
@@ -218,6 +236,7 @@ class RegisterViewModel(
                 namesError = namesError,
                 lastNamesError = lastNamesError,
                 emailError = emailError,
+                academyError = academyError,
                 birthDateError = birthDateError,
                 contactError = contactError,
                 passwordError = passwordError,
@@ -245,6 +264,8 @@ class RegisterViewModel(
                         names = state.names.trim(),
                         lastNames = state.lastNames.trim(),
                         role = role,
+                        academyId = state.selectedAcademyId,
+                        academyName = state.selectedAcademyName,
                         birthDate = state.birthDate,
                         birthDateMillis = state.birthDateMillis,
                         isMinor = role.requiresBirthDate && state.isMinor,
