@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
@@ -33,7 +32,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -57,8 +55,12 @@ import com.dpa.sportpro.data.model.AttendanceStatus
 import com.dpa.sportpro.data.model.TrainingExercise
 import com.dpa.sportpro.data.model.TrainingSession
 import com.dpa.sportpro.data.repository.AttendanceRepository
+import com.dpa.sportpro.data.model.AttendancePlayer
+import com.dpa.sportpro.data.repository.TeamTraining
+import com.dpa.sportpro.ui.training.TeamTrainingState
 import com.dpa.sportpro.data.repository.TrainingSessionRepository
 import com.dpa.sportpro.model.UserRole
+import com.dpa.sportpro.ui.components.SportProScreenHeader
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
 import com.dpa.sportpro.ui.theme.ErrorRed
@@ -85,18 +87,40 @@ private data class AttendanceDraft(
 )
 
 @Composable
-fun AttendanceScreen(viewerRole: UserRole, viewerName: String, onBackClick: () -> Unit) {
+fun AttendanceScreen(
+    viewerRole: UserRole,
+    viewerName: String,
+    onBackClick: () -> Unit,
+    remoteState: TeamTrainingState? = null,
+    teamPlayers: List<AttendancePlayer>? = null,
+    saveTeamAttendance: ((TeamTraining, List<AttendanceRepository.AttendanceEntry>, () -> Unit) -> Unit)? = null,
+    reloadTeamSessions: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val attendanceRepository =
         remember(context) { AttendanceRepository(context.applicationContext) }
     val sessionRepository =
         remember(context) { TrainingSessionRepository(context.applicationContext) }
-    val sessions = sessionRepository.sessions
+    val sessions = remoteState?.trainings?.map { it.session } ?: sessionRepository.sessions
     if (sessions.isEmpty()) {
         Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
             Column(modifier = Modifier.padding(24.dp)) {
-                Text("No hay entrenamientos guardados. Crea una sesión antes de registrar asistencia.", color = TextWhite)
-                TextButton(onClick = onBackClick) { Text("Volver", color = NeonGreen) }
+                SportProScreenHeader(
+                    title = "Control de Asistencia",
+                    modifier = Modifier.padding(bottom = 12.dp),
+                    onBack = onBackClick,
+                )
+                Card(colors = CardDefaults.cardColors(containerColor = CardBackground)) {
+                    Text(
+                        remoteState?.error ?: if (remoteState?.busy == true) "Cargando sesiones…"
+                        else "No hay entrenamientos guardados. Crea una sesión antes de registrar asistencia.",
+                        color = TextMuted,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+                if (remoteState?.error != null && reloadTeamSessions != null) {
+                    TextButton(onClick = reloadTeamSessions) { Text("Recargar sesiones") }
+                }
             }
         }
         return
@@ -105,12 +129,14 @@ fun AttendanceScreen(viewerRole: UserRole, viewerName: String, onBackClick: () -
     var showSessionPicker by remember { mutableStateOf(false) }
     var savedMessage by remember { mutableStateOf<String?>(null) }
     val selectedSession = sessions.firstOrNull { it.id == selectedSessionId } ?: sessions.first()
-    val categoryName = selectedSession.category.substringBefore(" (").trim()
+    val remoteTraining = remoteState?.trainings?.firstOrNull { it.session.id == selectedSession.id }
+    val categoryName = if (remoteTraining != null) selectedSession.category
+        else selectedSession.category.substringBefore(" (").trim()
     val players =
-        attendanceRepository.activePlayers.filter {
+        (teamPlayers ?: attendanceRepository.activePlayers).filter {
             it.isActive && it.category.equals(categoryName, ignoreCase = true)
         }
-    val savedForSession = attendanceRepository.recordsForSession(selectedSession.id)
+    val savedForSession = remoteTraining?.attendance ?: attendanceRepository.recordsForSession(selectedSession.id)
     val drafts =
         remember(selectedSession.id, savedForSession, players) {
             mutableStateListOf<AttendanceDraft>().apply {
@@ -129,25 +155,11 @@ fun AttendanceScreen(viewerRole: UserRole, viewerName: String, onBackClick: () -
 
     Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBackClick) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Volver",
-                        tint = TextWhite,
-                    )
-                }
-                Text(
-                    "Control de Asistencia",
-                    modifier = Modifier.padding(start = 6.dp),
-                    color = TextWhite,
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            SportProScreenHeader(
+                title = "Control de Asistencia",
+                modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
+                onBack = onBackClick,
+            )
 
             Box {
                 Row(
@@ -259,24 +271,31 @@ fun AttendanceScreen(viewerRole: UserRole, viewerName: String, onBackClick: () -
                         modifier = Modifier.padding(bottom = 8.dp),
                     )
                 }
+                if (remoteState?.error != null) {
+                    Text(remoteState.error, color = ErrorRed)
+                    if (reloadTeamSessions != null) {
+                        TextButton(onClick = reloadTeamSessions) { Text("Recargar sesiones") }
+                    }
+                }
                 Button(
                     onClick = {
-                        attendanceRepository.saveAttendance(
-                            sessionId = selectedSession.id,
-                            sessionDate = selectedSession.date,
-                            category = categoryName,
-                            entries =
-                                players.map { player ->
-                                    val draft = drafts.first { it.playerId == player.id }
-                                    AttendanceRepository.AttendanceEntry(
-                                        player = player,
-                                        status = draft.status,
-                                        observation = draft.observation,
-                                    )
-                                },
-                        )
-                        savedMessage = "Asistencia guardada para ${players.size} jugadores."
+                        val draftsByPlayer = drafts.associateBy { it.playerId }
+                        val entries = players.mapNotNull { player ->
+                            draftsByPlayer[player.id]?.let { draft ->
+                                AttendanceRepository.AttendanceEntry(player, draft.status, draft.observation)
+                            }
+                        }
+                        val onSaved = { savedMessage = "Asistencia guardada para ${entries.size} jugadores." }
+                        if (remoteTraining != null && saveTeamAttendance != null) {
+                            saveTeamAttendance(remoteTraining, entries, onSaved)
+                        } else {
+                            attendanceRepository.saveAttendance(
+                                selectedSession.id, selectedSession.date, categoryName, entries,
+                            )
+                            onSaved()
+                        }
                     },
+                    enabled = remoteState?.busy != true,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp).height(58.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),

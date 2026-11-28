@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dpa.sportpro.model.UserRole
+import com.dpa.sportpro.ui.components.SportProScreenHeader
 import com.dpa.sportpro.ui.components.RoleChip
 import com.dpa.sportpro.ui.components.SportProInputField
 import com.dpa.sportpro.ui.theme.CardBackground
@@ -68,30 +70,19 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
 
     val datePickerState = rememberDatePickerState()
 
-    Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
+    Surface(modifier = Modifier.fillMaxSize().imePadding(), color = DarkBackground) {
         Column(
             modifier =
                 Modifier.fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 36.dp),
+                    .padding(horizontal = 24.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.Top,
         ) {
-            // Header
-            Text(
-                text = "Crea tu Cuenta",
-                color = TextWhite,
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold,
+            SportProScreenHeader(
+                title = "Crea tu Cuenta",
+                subtitle = "Gestiona tu equipo de fútbol base.",
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Únete a la plataforma líder de gestión de fútbol base.",
-                color = TextMuted,
-                fontSize = 15.sp,
-                lineHeight = 20.sp,
-            )
-
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             // Role selection
             Text(

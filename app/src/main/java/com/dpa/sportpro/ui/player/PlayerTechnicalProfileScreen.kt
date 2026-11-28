@@ -1,5 +1,7 @@
 package com.dpa.sportpro.ui.player
 
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.BorderStroke
 import android.app.DatePickerDialog
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -25,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
@@ -40,7 +41,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -68,6 +68,7 @@ import com.dpa.sportpro.data.repository.AcademyRepository
 import com.dpa.sportpro.data.repository.AttendanceRepository
 import com.dpa.sportpro.data.repository.PlayerTechnicalProfileRepository
 import com.dpa.sportpro.model.UserRole
+import com.dpa.sportpro.ui.components.SportProScreenHeader
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
 import com.dpa.sportpro.ui.theme.ErrorRed
@@ -189,31 +190,23 @@ fun PlayerTechnicalProfileScreen(
 
     Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = if (editing) ::cancelEditing else onBackClick) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Volver",
-                        tint = TextWhite,
-                    )
-                }
-                Text(
-                    text = if (editing) "Editar ficha" else "Ficha del Jugador",
-                    modifier = Modifier.weight(1f).padding(start = 6.dp),
-                    color = TextWhite,
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                if (!editing && canManageProfile) {
-                    TextButton(onClick = { editing = true }) {
-                        Icon(Icons.Default.Edit, contentDescription = null, tint = NeonGreen)
-                        Text(" Editar", color = NeonGreen, fontWeight = FontWeight.SemiBold)
+            SportProScreenHeader(
+                title = if (editing) "Editar ficha" else "Ficha del Jugador",
+                modifier = Modifier.padding(start = 12.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
+                onBack = if (editing) ::cancelEditing else onBackClick,
+                action = {
+                    if (!editing && canManageProfile) {
+                        OutlinedButton(
+                            onClick = { editing = true },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, InputBorder),
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, tint = NeonGreen)
+                            Text(" Editar", color = NeonGreen, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                }
-            }
+                },
+            )
 
             Column(
                 modifier =

@@ -43,6 +43,15 @@ class LiveMatchRepository(context: Context) {
         }
     }
 
+    suspend fun completedMatches(): List<LiveMatch> =
+        matches.whereArrayContains("viewerUids", uid()).get(Source.SERVER).await().documents
+            .map { it.toMatch() }
+            .filter { it.clock.phase == ClockPhase.FINISHED }
+
+    suspend fun confirmedEvents(matchId: String): List<LiveEvent> =
+        matches.document(matchId).collection("events").get(Source.SERVER).await().documents
+            .map { it.toEvent() }
+
     fun observeMatches() = callbackFlow {
         val listener = matches.whereArrayContains("viewerUids", uid()).addSnapshotListener(MetadataChanges.INCLUDE) { value, error ->
             if (error != null) close(error)
@@ -79,7 +88,7 @@ class LiveMatchRepository(context: Context) {
         awaitClose { listener.remove() }
     }
 
-    suspend fun create(home: String, away: String, category: String, minutes: Int, viewers: List<String>, operators: List<String>, requestId: String): String {
+    suspend fun create(home: String, away: String, category: String, minutes: Int, viewers: List<String>, operators: List<String>, requestId: String, lineupSource: MatchLineupSource? = null): String {
         requireOperatorRole()
         require(home.trim().length in 1..80 && away.trim().length in 1..80 && category.trim().length in 1..80) { "Completa equipos y categoría (máximo 80 caracteres)." }
         require(minutes in 5..60) { "La duración por periodo debe estar entre 5 y 60 minutos." }
@@ -88,6 +97,12 @@ class LiveMatchRepository(context: Context) {
         val readers = (viewers + ops).distinct()
         require(readers.size <= 100 && ops.size <= 10 && readers.all { it.matches(Regex("[A-Za-z0-9_-]{1,128}")) }) { "Revisa los UID y el número de participantes." }
         require(requestId.matches(Regex("[A-Za-z0-9_-]{1,128}")))
+        val sourceFields = lineupSource?.let {
+            require(it.callup.id == requestId && it.lineup.published)
+            mapOf("lineupSource" to mapOf(
+                "teamId" to it.team.id, "formation" to it.lineup.formation, "squad" to it.lineup.squad,
+            ))
+        }.orEmpty()
         val reference = matches.document(requestId)
         val catalog = db.collection("matchCatalogs").document(catalogKey(owner, category))
         withTimeout(20_000) {
@@ -99,6 +114,7 @@ class LiveMatchRepository(context: Context) {
                     require(existing.getString("ownerUid") == owner && existing.getString("home") == home.trim() &&
                         existing.getString("away") == away.trim() && existing.getString("category") == categoryLabel &&
                         existing.getLong("periodMinutes") == minutes.toLong() &&
+                        existing.get("lineupSource") == sourceFields["lineupSource"] &&
                         (existing.get("viewerUids") as? List<*>)?.toSet() == readers.toSet() &&
                         (existing.get("operatorUids") as? List<*>)?.toSet() == ops.toSet()) {
                         "La solicitud anterior ya fue guardada. Cierra el formulario y consulta tus partidos."
@@ -111,7 +127,7 @@ class LiveMatchRepository(context: Context) {
                     "category" to categoryLabel, "catalogId" to catalog.id, "periodMinutes" to minutes,
                     "viewerUids" to readers, "operatorUids" to ops, "phase" to "READY", "accumulatedSeconds" to 0L,
                     "startedAt" to null, "clockVersion" to 0L, "lastClockEvent" to "",
-                    "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()))
+                    "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()) + sourceFields)
             }.await()
         }
         return reference.id
@@ -243,7 +259,8 @@ class LiveMatchRepository(context: Context) {
         getString("away")!!, getString("category")!!, getLong("periodMinutes")!!.toInt(),
         (get("viewerUids") as List<*>).filterIsInstance<String>(), (get("operatorUids") as List<*>).filterIsInstance<String>(),
         MatchClock(ClockPhase.valueOf(getString("phase")!!), getLong("accumulatedSeconds")!!,
-            getTimestamp("startedAt")?.toDate()?.time, getLong("clockVersion")!!), metadata.isFromCache)
+            getTimestamp("startedAt")?.toDate()?.time, getLong("clockVersion")!!), metadata.isFromCache,
+        ((get("lineupSource") as? Map<*, *>)?.get("squad") as? List<*>)?.filterIsInstance<String>().orEmpty())
 
     private fun DocumentSnapshot.toEvent() = LiveEvent(getString("eventId")!!, getString("operationId")!!,
         getLong("version")!!, getString("typeId")!!, getLong("seconds")!!.toInt(), getString("side")!!,

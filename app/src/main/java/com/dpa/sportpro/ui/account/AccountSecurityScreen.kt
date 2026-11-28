@@ -8,12 +8,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.dpa.sportpro.ui.components.SportProScreenHeader
 import com.dpa.sportpro.ui.components.ErrorBanner
 import com.dpa.sportpro.ui.components.SportProInputField
 import com.dpa.sportpro.ui.theme.*
@@ -38,12 +37,10 @@ fun AccountSecurityScreen(
                 .verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            TextButton(onClick = onBack, enabled = !state.submitting) {
-                Text("Volver", color = NeonGreen)
-            }
-            Text(
-                if (recovery) "Recuperar contraseña" else "Mi cuenta",
-                color = TextWhite, fontSize = 26.sp, fontWeight = FontWeight.Bold,
+            SportProScreenHeader(
+                title = if (recovery) "Recuperar contraseña" else "Mi cuenta",
+                onBack = onBack,
+                backEnabled = !state.submitting,
             )
             if (!recovery) {
                 Text(currentEmail, color = TextMuted)

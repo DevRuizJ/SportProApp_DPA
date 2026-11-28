@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
@@ -40,7 +39,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -68,6 +66,7 @@ import com.dpa.sportpro.data.model.MatchType
 import com.dpa.sportpro.data.repository.AttendanceRepository
 import com.dpa.sportpro.data.repository.ConvocationRepository
 import com.dpa.sportpro.model.UserRole
+import com.dpa.sportpro.ui.components.SportProScreenHeader
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
 import com.dpa.sportpro.ui.theme.ErrorRed
@@ -113,25 +112,11 @@ fun ConvocationScreen(
 
     Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBackClick) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Volver",
-                        tint = TextWhite,
-                    )
-                }
-                Text(
-                    if (isCoach) "Convocatorias" else "Mis Convocatorias",
-                    modifier = Modifier.padding(start = 6.dp),
-                    color = TextWhite,
-                    fontSize = 25.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            SportProScreenHeader(
+                title = if (isCoach) "Convocatorias" else "Mis Convocatorias",
+                modifier = Modifier.padding(top = 12.dp, bottom = 12.dp),
+                onBack = onBackClick,
+            )
 
             if (isCoach) {
                 Text(

@@ -17,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material3.AlertDialog
@@ -28,7 +27,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -53,6 +51,7 @@ import com.dpa.sportpro.data.model.MatchEventType
 import com.dpa.sportpro.data.repository.AcademyRepository
 import com.dpa.sportpro.data.repository.MatchEventCatalogRepository
 import com.dpa.sportpro.model.UserRole
+import com.dpa.sportpro.ui.components.SportProScreenHeader
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
 import com.dpa.sportpro.ui.theme.ErrorRed
@@ -80,31 +79,12 @@ fun EventCatalogScreen(viewerRole: UserRole, onBackClick: () -> Unit) {
 
     Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBackClick) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Volver",
-                        tint = TextWhite,
-                    )
-                }
-                Column(modifier = Modifier.padding(start = 6.dp)) {
-                    Text(
-                        "Catálogo de Eventos",
-                        color = TextWhite,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        "Configura eventos rápidos por categoría",
-                        color = TextMuted,
-                        fontSize = 14.sp,
-                    )
-                }
-            }
+            SportProScreenHeader(
+                title = "Catálogo de Eventos",
+                subtitle = "Configura eventos rápidos por categoría",
+                modifier = Modifier.padding(top = 12.dp, bottom = 12.dp),
+                onBack = onBackClick,
+            )
 
             if (viewerRole != UserRole.ADMIN && viewerRole != UserRole.COACH) {
                 Text(

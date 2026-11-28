@@ -56,6 +56,7 @@ data class LiveMatch(
     val operatorUids: List<String>,
     val clock: MatchClock,
     val fromCache: Boolean = false,
+    val lineupSquad: List<String> = emptyList(),
 )
 
 data class LiveEvent(

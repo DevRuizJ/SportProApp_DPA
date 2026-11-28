@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dpa.sportpro.data.model.UserProfile
 import com.dpa.sportpro.model.UserRole
+import com.dpa.sportpro.push.PushNotificationsControl
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
 import com.dpa.sportpro.ui.theme.ErrorRed
@@ -61,6 +62,8 @@ fun HomeScreen(
     onConvocationsClick: () -> Unit = {},
     onTacticalLineupClick: () -> Unit = {},
     onEventCatalogClick: () -> Unit = {},
+    onTryoutsClick: () -> Unit = {},
+    onStatisticsClick: () -> Unit = {},
     onLiveMatchesClick: () -> Unit = {},
     onClubAccessClick: () -> Unit = {},
     onAccountClick: () -> Unit = {},
@@ -70,14 +73,14 @@ fun HomeScreen(
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)
         ) {
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier =
                             Modifier.size(52.dp)
@@ -134,40 +137,16 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = CardBackground),
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Text(
-                        text = "Panel de ${userProfile.role.displayName}",
-                        color = NeonGreen,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = getRoleWelcomeMessage(userProfile.role),
-                        color = TextMuted,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                    )
-                }
-            }
-
             Spacer(modifier = Modifier.height(24.dp))
 
             Text(
-                text = "Funciones Principales",
+                text = "Tu panel",
                 color = TextWhite,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             FeatureCard(
                 if (userProfile.role == UserRole.PARENT) "Mis hijos y clubes" else "Mis clubes y solicitudes",
@@ -180,6 +159,18 @@ fun HomeScreen(
                 "Registrar eventos y seguir el marcador",
                 Icons.Default.SportsSoccer,
                 onClick = onLiveMatchesClick,
+            )
+            FeatureCard(
+                "Estadísticas",
+                "Resultados y goleadores de partidos finalizados",
+                Icons.Default.SportsSoccer,
+                onClick = onStatisticsClick,
+            )
+            FeatureCard(
+                "Tryouts Abiertos",
+                "Encuentra pruebas por categoría, posición o lugar",
+                Icons.Default.Group,
+                onClick = onTryoutsClick,
             )
             if (userProfile.role in setOf(UserRole.ADMIN, UserRole.COACH) && userProfile.authorizedRole == null) {
                 Text("Gestiona tu solicitud y consulta tus permisos en Mis clubes y solicitudes. Los permisos se conceden por club.", color = TextMuted)
@@ -224,20 +215,10 @@ fun HomeScreen(
                 }
                 UserRole.PLAYER -> {
                     FeatureCard(
-                        "Mis Estadísticas",
-                        "Rendimiento, minutos y goles de la temporada",
-                        Icons.Default.SportsSoccer,
-                    )
-                    FeatureCard(
                         "Convocatorias",
                         "Confirma tu disponibilidad para los partidos",
                         Icons.Default.CalendarMonth,
                         onClick = onConvocationsClick,
-                    )
-                    FeatureCard(
-                        "Ficha Médica y Deportiva",
-                        "Registro de salud y evaluaciones",
-                        Icons.Default.Badge,
                     )
                     FeatureCard(
                         "Mis Mensualidades",
@@ -297,11 +278,6 @@ fun HomeScreen(
                         Icons.Default.Badge,
                         onClick = onEventCatalogClick,
                     )
-                    FeatureCard(
-                        "Reportes del Club",
-                        "Métricas financieras y deportivas",
-                        Icons.Default.Badge,
-                    )
                 }
             }
 
@@ -313,6 +289,8 @@ fun HomeScreen(
             )
 
             Spacer(modifier = Modifier.height(32.dp))
+
+            PushNotificationsControl(userProfile.uid)
 
             Button(
                 onClick = onLogoutClick,
@@ -369,18 +347,5 @@ fun FeatureCard(title: String, subtitle: String, icon: ImageVector, onClick: (()
                 Text(text = subtitle, color = TextMuted, fontSize = 13.sp)
             }
         }
-    }
-}
-
-private fun getRoleWelcomeMessage(role: UserRole): String {
-    return when (role) {
-        UserRole.COACH ->
-            "Bienvenido Director Técnico. Desde aquí puedes planificar entrenamientos, gestionar convocatorias y analizar el rendimiento de tus jugadores."
-        UserRole.PLAYER ->
-            "Bienvenido Jugador. Revisa tu calendario de entrenamientos, convocatorias para el fin de semana y tu progreso personal."
-        UserRole.PARENT ->
-            "Bienvenido. Aquí puedes hacer seguimiento del rendimiento de tu hijo, autorizar eventos y estar al tanto del calendario del equipo."
-        UserRole.ADMIN ->
-            "Gestiona los módulos de tu club según los permisos asignados."
     }
 }

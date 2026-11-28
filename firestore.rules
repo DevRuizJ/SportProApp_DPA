@@ -48,6 +48,16 @@ service cloud.firestore {
         request.resource.data.updatedAt is timestamp &&
         request.resource.data.updatedAt == request.time;
       allow delete: if false;
+      match /pushDevices/{device} {
+        allow get, list: if false;
+        allow create, update: if isOwner(uid) && activeUser() &&
+          device.matches('[a-f0-9]{64}') &&
+          request.resource.data.keys().hasOnly(['token', 'updatedAt']) &&
+          shortString(request.resource.data.token, 1, 1024) &&
+          request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid);
+      }
+
     }
     function activeUser() {
       return request.auth != null &&
@@ -85,11 +95,22 @@ service cloud.firestore {
         request.resource.data.version == resource.data.version + 1;
       allow delete: if false;
     }
-    function validMatchCreate(d) {
+    function validLineupSource(mid, d) {
+      let source = d.lineupSource;
+      let callup = get(callupPath(source.teamId, mid)).data;
+      let lineup = get(/databases/$(database)/documents/sportsTeams/$(source.teamId)/convocations/$(mid)/lineups/current).data;
+      let team = sportsTeam(source.teamId);
+      return source is map && source.keys().hasOnly(['teamId', 'formation', 'squad']) &&
+        assignedTeamCoach(source.teamId) && callup.status == 'PUBLISHED' && lineup.status == 'PUBLISHED' &&
+        source.formation == lineup.formation && source.squad == lineup.squad &&
+        d.home == team.name && d.away == callup.opponent && d.category == team.category;
+    }
+    function validMatchCreate(mid, d) {
       return d.keys().hasOnly(['ownerUid', 'home', 'away', 'category', 'catalogId', 'periodMinutes',
         'viewerUids', 'operatorUids', 'phase', 'accumulatedSeconds', 'startedAt', 'clockVersion',
-        'lastClockEvent', 'createdAt', 'updatedAt']) &&
+        'lastClockEvent', 'createdAt', 'updatedAt', 'lineupSource']) &&
         d.ownerUid == request.auth.uid &&
+        (!d.keys().hasAny(['lineupSource']) || validLineupSource(mid, d)) &&
         d.home is string && d.home.size() > 0 && d.home.size() <= 80 &&
         d.away is string && d.away.size() > 0 && d.away.size() <= 80 &&
         d.category is string && d.category.size() > 0 && d.category.size() <= 80 &&
@@ -171,9 +192,34 @@ service cloud.firestore {
     match /matches/{mid} {
       allow get: if canView(resource.data) || (trustedEditor() && !exists(/databases/$(database)/documents/matches/$(mid)));
       allow list: if canView(resource.data);
-      allow create: if trustedEditor() && validMatchCreate(request.resource.data);
+      allow create: if trustedEditor() && validMatchCreate(mid, request.resource.data);
       allow update: if canOperate(resource.data) && validClockChange(mid, resource.data, request.resource.data);
       allow delete: if false;
+      match /summaries/{summary} {
+        function canDraftSummary() {
+          let game = matchData(mid);
+          return canOperate(game) && game.ownerUid == request.auth.uid && game.phase == 'FINISHED';
+        }
+        function validRequest(d) {
+          return d.keys().hasOnly(['status', 'requestId', 'requestedBy', 'updatedAt']) &&
+            d.status == 'REQUESTED' && d.requestedBy == request.auth.uid &&
+            d.updatedAt == request.time && d.requestId is string && d.requestId.matches('[a-f0-9-]{36}');
+        }
+        allow get: if summary == 'work' && canDraftSummary() ||
+          summary == 'published' && canView(matchData(mid));
+        allow create: if summary == 'work' && canDraftSummary() && validRequest(request.resource.data);
+        allow update: if summary == 'work' && canDraftSummary() &&
+          (resource.data.status in ['ERROR', 'REJECTED', 'STALE'] && validRequest(request.resource.data) &&
+            request.resource.data.requestId != resource.data.requestId ||
+           resource.data.status == 'DRAFT' && request.resource.data.status == 'REJECTED' &&
+             request.resource.data.updatedAt == request.time &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+           resource.data.status == 'DRAFT' && request.resource.data.status == 'REVIEW_REQUESTED' &&
+             shortString(request.resource.data.reviewText, 1, 3000) &&
+             request.resource.data.updatedAt == request.time &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewText', 'updatedAt']));
+        allow list, delete: if false;
+      }
       match /events/{eid} {
         allow read: if canView(matchData(mid));
         allow create: if canOperate(matchData(mid)) && validEvent(request.resource.data, eid) &&
@@ -225,6 +271,29 @@ service cloud.firestore {
         d.decidedAt == request.time && d.decidedBy == request.auth.uid &&
         shortString(d.reason, 1, 500);
     }
+    function clubMember(club) {
+      return clubAdmin(club) || clubRole(club, 'DT') || clubRole(club, 'JUG') || clubRole(club, 'PAD');
+    }
+    function newPublication(d) {
+      return d.authorUid == request.auth.uid && d.createdAt == request.time;
+    }
+    match /openTryouts/{tryout} {
+      allow read: if activeUser();
+      allow create: if activeUser() && request.resource.data.clubId is string &&
+        clubAdmin(request.resource.data.clubId) && validTryout(request.resource.data);
+      allow update, delete: if false;
+    }
+    function validTryout(d) {
+      return d.keys().hasOnly(['clubId', 'clubName', 'category', 'position', 'location',
+          'requirements', 'phone', 'startsAt', 'authorUid', 'createdAt']) &&
+        shortString(d.clubId, 1, 128) &&
+        d.clubName == get(/databases/$(database)/documents/clubs/$(d.clubId)).data.name &&
+        shortString(d.category, 1, 80) && shortString(d.position, 1, 80) &&
+        shortString(d.location, 1, 120) && shortString(d.requirements, 0, 800) &&
+        d.phone is string && d.phone.matches('[+]?[0-9]{7,15}') &&
+        d.startsAt is timestamp && d.startsAt > request.time &&
+        d.startsAt <= request.time + duration.value(8760, 'h') && newPublication(d);
+    }
     match /clubs/{club} {
       allow read: if activeUser();
       allow create: if platformAdmin() &&
@@ -233,6 +302,121 @@ service cloud.firestore {
         shortString(request.resource.data.description, 0, 500) &&
         request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time;
       allow update, delete: if false;
+      match /announcements/{announcement} {
+        allow read: if clubMember(club);
+        allow create: if (clubAdmin(club) || clubRole(club, 'DT')) &&
+          validAnnouncement(request.resource.data);
+        allow update, delete: if false;
+      }
+      function communityWriter() {
+        return clubMember(club) && !exists(
+          /databases/$(database)/documents/clubs/$(club)/communitySuspensions/$(request.auth.uid));
+      }
+      match /communitySuspensions/{uid} {
+        allow read: if clubAdmin(club);
+        allow create: if clubAdmin(club) && !isOwner(uid) &&
+          request.resource.data.keys().hasOnly(['moderatorUid', 'postId', 'createdAt']) &&
+          shortString(request.resource.data.postId, 1, 128) &&
+          get(/databases/$(database)/documents/clubs/$(club)/posts/$(request.resource.data.postId)).data.authorUid == uid &&
+          get(/databases/$(database)/documents/clubs/$(club)/posts/$(request.resource.data.postId)).data.reportCount > 0 &&
+          request.resource.data.moderatorUid == request.auth.uid &&
+          request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if clubAdmin(club);
+      }
+      match /memberBlocks/{uid}/targets/{blocked} {
+        allow read, delete: if clubMember(club) && isOwner(uid);
+        allow create: if clubMember(club) && isOwner(uid) && uid != blocked &&
+          request.resource.data.keys().hasOnly(['createdAt']) &&
+          request.resource.data.createdAt == request.time;
+        allow update: if false;
+      }
+      match /posts/{post} {
+        function postPath() {
+          return /databases/$(database)/documents/clubs/$(club)/posts/$(post);
+        }
+        function mayReadPost() {
+          return clubAdmin(club) || (clubMember(club) && get(postPath()).data.visible == true);
+        }
+        function photoPath() {
+          return /databases/$(database)/documents/clubs/$(club)/posts/$(post)/media/photo;
+        }
+        function reporterPath() {
+          return /databases/$(database)/documents/clubs/$(club)/posts/$(post)/reports/$(request.auth.uid);
+        }
+        function validReportUpdate(old, d) {
+          return old.visible == true && old.authorUid != request.auth.uid &&
+            d.diff(old).affectedKeys().hasOnly(['reportCount', 'lastReportBy', 'reviewState', 'visible']) &&
+            d.reportCount == old.reportCount + 1 && d.lastReportBy == request.auth.uid &&
+            d.reviewState == 'PENDING' && d.visible == (d.reportCount < 3) &&
+            !exists(reporterPath()) && existsAfter(reporterPath()) &&
+            getAfter(reporterPath()).data.authorUid == request.auth.uid;
+        }
+        function validReview(old, d) {
+          return old.reviewState == 'PENDING' && old.reportCount > 0 &&
+            d.diff(old).affectedKeys().hasOnly(['reviewState', 'visible', 'reviewedBy', 'reviewedAt']) &&
+            d.reviewedBy == request.auth.uid && d.reviewedAt == request.time &&
+            ((d.reviewState == 'DISMISSED' && d.visible == true) ||
+              (d.reviewState == 'REMOVED' && d.visible == false));
+        }
+        allow read: if clubAdmin(club) || (clubMember(club) && resource.data.visible == true);
+        allow get: if clubMember(club) && !exists(postPath());
+        allow create: if communityWriter() &&
+          request.resource.data.keys().hasOnly(['authorUid', 'authorName', 'text', 'createdAt',
+            'visible', 'reportCount', 'lastReportBy', 'reviewState', 'hasPhoto']) &&
+          newPublication(request.resource.data) && request.resource.data.authorName == applicantName() &&
+          request.resource.data.get('hasPhoto', false) is bool &&
+          shortString(request.resource.data.text, request.resource.data.get('hasPhoto', false) ? 0 : 1, 1500) &&
+          (!request.resource.data.get('hasPhoto', false) || existsAfter(photoPath())) &&
+          request.resource.data.visible == true &&
+          request.resource.data.reportCount == 0 && request.resource.data.lastReportBy == '' &&
+          request.resource.data.reviewState == 'PENDING';
+        allow update: if communityWriter() && validReportUpdate(resource.data, request.resource.data) ||
+          clubAdmin(club) && validReview(resource.data, request.resource.data);
+        allow delete: if false;
+        match /media/{file} {
+          allow get: if file == 'photo' && mayReadPost();
+          allow create: if file == 'photo' && communityWriter() &&
+            !exists(postPath()) && getAfter(postPath()).data.authorUid == request.auth.uid &&
+            getAfter(postPath()).data.hasPhoto == true &&
+            request.resource.data.keys().hasOnly(['bytes']) &&
+            request.resource.data.bytes is bytes && request.resource.data.bytes.size() > 0 &&
+            request.resource.data.bytes.size() <= 225280;
+          allow list, update, delete: if false;
+        }
+        match /reports/{reporter} {
+          allow get: if clubAdmin(club) || (clubMember(club) && isOwner(reporter));
+          allow list: if clubAdmin(club);
+          allow create: if communityWriter() && isOwner(reporter) &&
+            request.resource.data.keys().hasOnly(['authorUid', 'reason', 'createdAt']) &&
+            newPublication(request.resource.data) && shortString(request.resource.data.reason, 1, 500) &&
+            getAfter(postPath()).data.reportCount == get(postPath()).data.reportCount + 1 &&
+            getAfter(postPath()).data.lastReportBy == reporter;
+          allow update, delete: if false;
+        }
+        match /comments/{comment} {
+          allow read: if mayReadPost();
+          allow create: if communityWriter() && get(postPath()).data.visible == true &&
+            request.resource.data.keys().hasOnly(['authorUid', 'authorName', 'text', 'createdAt']) &&
+            newPublication(request.resource.data) && request.resource.data.authorName == applicantName() &&
+            shortString(request.resource.data.text, 1, 500);
+          allow update, delete: if false;
+        }
+        match /reactions/{uid} {
+          allow read: if mayReadPost();
+          allow create, update: if communityWriter() && get(postPath()).data.visible == true && isOwner(uid) &&
+            request.resource.data.keys().hasOnly(['kind', 'updatedAt']) &&
+            request.resource.data.kind in ['LIKE', 'LOVE'] && request.resource.data.updatedAt == request.time;
+          allow delete: if communityWriter() && get(postPath()).data.visible == true && isOwner(uid);
+        }
+      }
+
+
+    }
+    function validAnnouncement(d) {
+      return d.keys().hasOnly(['title', 'body', 'urgent', 'authorUid', 'createdAt']) &&
+        shortString(d.title, 1, 100) && shortString(d.body, 1, 1500) &&
+        d.urgent is bool && newPublication(d);
     }
     match /clubAccess/{id} {
       allow read: if activeUser() && (resource.data.uid == request.auth.uid || clubAdmin(resource.data.clubId));
@@ -259,8 +443,45 @@ service cloud.firestore {
       let p = /databases/$(database)/documents/familyLinks/$(player + '_' + request.auth.uid);
       return activeUser() && exists(p) && get(p).data.status == 'APPROVED';
     }
+    function sportsPlayer(player) {
+      return get(/databases/$(database)/documents/clubPlayers/$(player)).data;
+    }
+    function verifiedPlayer(player) {
+      let link = get(/databases/$(database)/documents/playerIdentities/$(player)).data;
+      return activeUser() && link.accountUid == request.auth.uid &&
+        link.status == 'LINKED' && clubRole(link.clubId, 'JUG');
+    }
+    function playerOrFamily(player) {
+      return approvedParent(player) || verifiedPlayer(player);
+    }
+    function validPlayerOffer(player, d) {
+      let ficha = sportsPlayer(player);
+      let member = get(/databases/$(database)/documents/clubAccess/$(d.clubId + '_' + d.accountUid)).data;
+      return d.keys().hasOnly(['clubId', 'playerName', 'category', 'accountUid', 'status', 'updatedAt', 'updatedBy']) &&
+        ficha.clubId == d.clubId && ficha.name == d.playerName && ficha.category == d.category &&
+        member.uid == d.accountUid && member.role == 'JUG' && member.status == 'APPROVED' &&
+        d.status == 'OFFERED' && d.updatedAt == request.time && d.updatedBy == request.auth.uid;
+    }
+    match /playerIdentities/{player} {
+      allow read: if activeUser() && (resource.data.accountUid == request.auth.uid || clubAdmin(resource.data.clubId));
+      allow get: if activeUser() && !exists(/databases/$(database)/documents/playerIdentities/$(player)) &&
+        clubAdmin(sportsPlayer(player).clubId);
+      allow create: if clubAdmin(sportsPlayer(player).clubId) && validPlayerOffer(player, request.resource.data);
+      allow update: if
+        clubAdmin(sportsPlayer(player).clubId) && resource.data.status in ['REVOKED', 'DECLINED'] &&
+          validPlayerOffer(player, request.resource.data) ||
+        activeUser() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedBy', 'updatedAt']) &&
+          request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time &&
+          (
+            resource.data.status == 'OFFERED' && resource.data.accountUid == request.auth.uid &&
+              clubRole(resource.data.clubId, 'JUG') && request.resource.data.status in ['LINKED', 'DECLINED'] ||
+            resource.data.status in ['OFFERED', 'LINKED'] && clubAdmin(resource.data.clubId) &&
+              request.resource.data.status == 'REVOKED'
+          );
+      allow delete: if false;
+    }
     match /clubPlayers/{player} {
-      allow read: if clubAdmin(resource.data.clubId) || approvedParent(player);
+      allow read: if clubAdmin(resource.data.clubId) || playerOrFamily(player);
       allow create: if clubAdmin(request.resource.data.clubId) &&
         request.resource.data.keys().hasOnly(['clubId', 'name', 'category', 'createdBy', 'createdAt']) &&
         shortString(request.resource.data.clubId, 1, 128) &&
@@ -269,6 +490,65 @@ service cloud.firestore {
         shortString(request.resource.data.category, 1, 80) &&
         request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time;
       allow update, delete: if false;
+      match /callupRefs/{callup} {
+        function linkPath() {
+          return /databases/$(database)/documents/clubPlayers/$(player)/callupRefs/$(callup);
+        }
+        function rosterPath(team) {
+          return /databases/$(database)/documents/sportsTeams/$(team)/roster/$(player);
+        }
+        function staffForRef() {
+          return teamStaff(sportsTeam(get(linkPath()).data.teamId));
+        }
+        allow list, get: if playerOrFamily(player);
+        allow get: if clubAdmin(sportsPlayer(player).clubId) || staffForRef();
+        allow create: if activeUser() && request.resource.data.keys().hasOnly(['teamId']) &&
+          shortString(request.resource.data.teamId, 1, 128) &&
+          assignedTeamCoach(request.resource.data.teamId) &&
+          get(rosterPath(request.resource.data.teamId)).data.active == true &&
+          sportsPlayer(player).clubId == sportsTeam(request.resource.data.teamId).clubId &&
+          get(callupPath(request.resource.data.teamId, callup)).data.status == 'DRAFT' &&
+          player in get(callupPath(request.resource.data.teamId, callup)).data.players;
+        allow update, delete: if false;
+        match /details/{record} {
+          function refTeam() { return get(linkPath()).data.teamId; }
+          function released() {
+            return get(releasePath(callup)).data.teamId == refTeam();
+          }
+          function validRecipient(d) {
+            let team = getAfter(linkPath()).data.teamId;
+            let header = get(callupPath(team, callup)).data;
+            return d.keys().hasOnly(['opponent', 'date', 'time', 'venue', 'response']) &&
+              d.opponent == header.opponent && d.date == header.date && d.time == header.time &&
+              d.venue == header.venue && d.response == 'PENDING' && header.status == 'DRAFT' &&
+              player in header.players && get(rosterPath(team)).data.active == true && assignedTeamCoach(team);
+          }
+          allow get: if record == 'current' && (staffForRef() || playerOrFamily(player) && released());
+          allow create: if record == 'current' && activeUser() && validRecipient(request.resource.data);
+          allow update: if record == 'current' && playerOrFamily(player) && released() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['response', 'respondedBy', 'respondedAt', 'reason']) &&
+            request.resource.data.response in ['CONFIRMED', 'UNAVAILABLE'] &&
+            shortString(request.resource.data.reason, 0, 500) &&
+            request.resource.data.respondedBy == request.auth.uid && request.resource.data.respondedAt == request.time;
+          allow list, delete: if false;
+        }
+      }
+      match /fees/{period} {
+        function playerClub() { return get(/databases/$(database)/documents/clubPlayers/$(player)).data.clubId; }
+        function validFee(d) {
+          return d.keys().hasOnly(['year', 'month', 'amountCents', 'status', 'updatedBy', 'updatedAt']) &&
+            d.year is string && d.year.matches('20[0-9]{2}') &&
+            d.month is string && d.month.matches('0[1-9]|1[0-2]') &&
+            period == d.year + '_' + d.month &&
+            d.amountCents is int && d.amountCents >= 0 && d.amountCents <= 100000000 &&
+            d.status in ['PENDING', 'PAID', 'EXEMPT'] &&
+            d.updatedBy == request.auth.uid && d.updatedAt == request.time;
+        }
+        allow read: if clubAdmin(playerClub()) || playerOrFamily(player);
+        allow create, update: if clubAdmin(playerClub()) && validFee(request.resource.data);
+        allow delete: if false;
+      }
+
     }
     match /familyInvitations/{code} {
       allow get: if activeUser() && (clubAdmin(resource.data.clubId) ||
@@ -330,6 +610,37 @@ service cloud.firestore {
         shortString(d.coachUid, 1, 128) && coach.role == 'DT' && coach.status == 'APPROVED' &&
         d.coachName == coach.name && d.updatedAt == request.time;
     }
+    function sportsTeam(team) {
+      return get(/databases/$(database)/documents/sportsTeams/$(team)).data;
+    }
+    function assignedTeamCoach(team) {
+      let t = sportsTeam(team);
+      return clubRole(t.clubId, 'DT') && t.coachUid == request.auth.uid;
+    }
+    function callupPath(team, callup) {
+      return /databases/$(database)/documents/sportsTeams/$(team)/convocations/$(callup);
+    }
+    function releasePath(callup) {
+      return /databases/$(database)/documents/callupReleases/$(callup);
+    }
+    match /callupReleases/{callup} {
+      allow get: if activeUser();
+      allow list, update, delete: if false;
+      allow create: if activeUser() && request.resource.data.keys().hasOnly(['teamId', 'publishedAt']) &&
+        shortString(request.resource.data.teamId, 1, 128) &&
+        assignedTeamCoach(request.resource.data.teamId) &&
+        request.resource.data.publishedAt == request.time &&
+        get(callupPath(request.resource.data.teamId, callup)).data.status == 'DRAFT' &&
+        getAfter(callupPath(request.resource.data.teamId, callup)).data.status == 'PUBLISHED';
+    }
+    function validCallup(d) {
+      return d.keys().hasOnly(['opponent', 'date', 'time', 'venue', 'players', 'status', 'createdAt']) &&
+        shortString(d.opponent, 1, 80) && shortString(d.venue, 1, 120) &&
+        d.date is string && d.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') &&
+        d.time is string && d.time.matches('[0-9]{2}:[0-9]{2}') &&
+        d.players is list && d.players.size() >= 1 && d.players.size() <= 100 &&
+        d.status == 'DRAFT' && d.createdAt == request.time;
+    }
     match /sportsTeams/{team} {
       allow read: if teamStaff(resource.data);
       allow create: if clubAdmin(request.resource.data.clubId) && validTeam(request.resource.data) &&
@@ -337,6 +648,63 @@ service cloud.firestore {
       allow update: if clubAdmin(resource.data.clubId) && validTeam(request.resource.data) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['coachUid', 'coachName', 'updatedAt']);
       allow delete: if false;
+      match /convocations/{callup} {
+        match /lineups/{lineup} {
+          function validLineup(d) {
+            let header = get(callupPath(team, callup)).data;
+            return header.status == 'PUBLISHED' &&
+              d.keys().hasOnly(['formation', 'starters', 'substitutes', 'captain', 'squad', 'status', 'updatedAt']) &&
+              d.formation in ['4-3-3', '4-4-2', '3-5-2', '4-2-3-1'] &&
+              d.starters is list && d.starters.size() <= 11 && d.starters.toSet().size() == d.starters.size() &&
+              d.substitutes is list && d.substitutes.size() <= 89 &&
+              d.substitutes.toSet().size() == d.substitutes.size() &&
+              !d.substitutes.hasAny(d.starters) && header.players.hasAll(d.starters) &&
+              header.players.hasAll(d.substitutes) && d.squad is list &&
+              d.squad.size() == d.starters.size() + d.substitutes.size() &&
+              (d.captain == '' || d.captain in d.starters) &&
+              (d.status == 'DRAFT' || d.status == 'PUBLISHED' && d.starters.size() == 11 && d.captain in d.starters) &&
+              d.updatedAt == request.time;
+          }
+          allow get: if lineup == 'current' && teamStaff(sportsTeam(team));
+          allow create: if lineup == 'current' && assignedTeamCoach(team) && validLineup(request.resource.data);
+          allow update: if lineup == 'current' && assignedTeamCoach(team) &&
+            resource.data.status == 'DRAFT' && validLineup(request.resource.data);
+          allow list, delete: if false;
+        }
+        allow read: if teamStaff(sportsTeam(team));
+        allow create: if assignedTeamCoach(team) && validCallup(request.resource.data);
+        allow update: if assignedTeamCoach(team) && resource.data.status == 'DRAFT' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
+          request.resource.data.status == 'PUBLISHED' &&
+          getAfter(releasePath(callup)).data.teamId == team &&
+          getAfter(releasePath(callup)).data.publishedAt == request.time;
+        allow delete: if false;
+      }
+      match /trainingSessions/{session} {
+        function teamData() { return get(/databases/$(database)/documents/sportsTeams/$(team)).data; }
+        function assignedCoach() {
+          let t = teamData();
+          return clubRole(t.clubId, 'DT') && t.coachUid == request.auth.uid;
+        }
+        function validSession(d) {
+          return d.keys().hasOnly(['date', 'startTime', 'venue', 'objective', 'exercises',
+              'attendance', 'attendanceVersion', 'updatedAt']) &&
+            d.date is string && d.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') &&
+            d.startTime is string && d.startTime.matches('[0-9]{2}:[0-9]{2}') &&
+            shortString(d.venue, 1, 120) && shortString(d.objective, 1, 500) &&
+            d.exercises is list && d.exercises.size() >= 1 && d.exercises.size() <= 30 &&
+            d.attendance is map && d.attendance.size() <= 250 &&
+            d.attendanceVersion is int && d.updatedAt == request.time;
+        }
+        allow read: if teamStaff(teamData());
+        allow create: if assignedCoach() && validSession(request.resource.data) &&
+          request.resource.data.attendanceVersion == 0 && request.resource.data.attendance.size() == 0;
+        allow update: if assignedCoach() && validSession(request.resource.data) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+            ['attendance', 'attendanceVersion', 'updatedAt']) &&
+          request.resource.data.attendanceVersion == resource.data.attendanceVersion + 1;
+        allow delete: if false;
+      }
       match /roster/{player} {
         function teamData() { return get(/databases/$(database)/documents/sportsTeams/$(team)).data; }
         allow read: if teamStaff(teamData());

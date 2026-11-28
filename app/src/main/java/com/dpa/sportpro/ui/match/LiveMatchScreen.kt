@@ -4,30 +4,53 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.SportsSoccer
+import androidx.compose.material.icons.outlined.Style
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.dpa.sportpro.data.repository.MatchLineupSource
 import com.dpa.sportpro.domain.match.*
 import com.dpa.sportpro.ui.components.SportProInputField
+import com.dpa.sportpro.ui.components.SportProScreenHeader
 import com.dpa.sportpro.ui.theme.*
+import com.dpa.sportpro.ui.summary.MatchSummaryScreen
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
-fun LiveMatchScreen(onBack: () -> Unit, vm: LiveMatchViewModel = viewModel()) {
+fun LiveMatchScreen(
+    onBack: () -> Unit,
+    lineupSource: MatchLineupSource? = null,
+    vm: LiveMatchViewModel = viewModel(key = lineupSource?.callup?.id?.let { "live-lineup-$it" }),
+) {
     val s by vm.state.collectAsStateWithLifecycle()
     var create by rememberSaveable { mutableStateOf(false) }
+    var lineupOpened by rememberSaveable(lineupSource?.callup?.id) { mutableStateOf(false) }
+    LaunchedEffect(lineupSource?.callup?.id, s.loading) {
+        if (lineupSource != null && !s.loading && !lineupOpened) {
+            lineupOpened = true
+            val id = lineupSource.callup.id
+            if (s.matches.any { it.id == id }) vm.select(id) else create = true
+        }
+    }
     var editingType by remember { mutableStateOf<String?>(null) }
     var editingEvent by remember { mutableStateOf<LiveEvent?>(null) }
     var voiding by remember { mutableStateOf(false) }
@@ -36,13 +59,24 @@ fun LiveMatchScreen(onBack: () -> Unit, vm: LiveMatchViewModel = viewModel()) {
     LaunchedEffect(s.completedAction) {
         if (s.completedAction > 0) { create = false; editingType = null; editingEvent = null }
     }
+    var showSummary by rememberSaveable(s.selectedId) { mutableStateOf(false) }
+    val summaryMatch = s.match
+    if (showSummary && summaryMatch?.clock?.phase == ClockPhase.FINISHED) {
+        val close = { showSummary = false }
+        BackHandler(onBack = close)
+        val owner = vm.canCreate && summaryMatch.ownerUid == vm.user.uid
+        MatchSummaryScreen(summaryMatch, owner, onBack = close)
+        return
+    }
     BackHandler(s.selectedId != null && !create && editingType == null && s.history == null) { vm.backToList() }
     Surface(color = DarkBackground, modifier = Modifier.fillMaxSize()) {
         LazyColumn(modifier = Modifier.fillMaxSize().imePadding().padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
             item {
-                TextButton(onClick = { if (s.selectedId == null) onBack() else vm.backToList() }) { Text("Volver", color = NeonGreen) }
-                Text("Partidos en vivo", color = TextWhite, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                SportProScreenHeader(
+                    title = "Partidos en vivo",
+                    onBack = { if (s.selectedId == null) onBack() else vm.backToList() },
+                )
             }
             s.error?.let { item { Text(it, color = ErrorRed) } }
             s.notice?.let { item { Text(it, color = TextMuted) } }
@@ -51,7 +85,10 @@ fun LiveMatchScreen(onBack: () -> Unit, vm: LiveMatchViewModel = viewModel()) {
                 item {
                     SelectionContainer { Text("Mi identificador: ${vm.user.uid}", color = TextMuted) }
                     Text("Comparte tu identificador con el responsable para que te dé acceso al partido.", color = TextMuted)
-                    if (vm.canCreate) ActionButton("Crear partido", !s.busy) { create = true }
+                    if (vm.canCreate) ActionButton(if (lineupSource == null) "Crear partido" else "Abrir partido de la alineación", !s.busy) {
+                        val id = lineupSource?.callup?.id
+                        if (id != null && s.matches.any { it.id == id }) vm.select(id) else create = true
+                    }
                     else Text("Puedes seguir los partidos a los que te hayan invitado.", color = TextMuted)
                 }
                 if (!s.loading && s.matches.isEmpty()) item { Text("No tienes partidos asignados.", color = TextWhite) }
@@ -70,14 +107,15 @@ fun LiveMatchScreen(onBack: () -> Unit, vm: LiveMatchViewModel = viewModel()) {
                     val score = LiveEventTypes.score(s.events)
                     val operator = (vm.canCreate || vm.user.offlineSession) && vm.user.uid in m.operatorUids
                     item {
-                        Text("${m.home}  ${score.home} — ${score.away}  ${m.away}", color = TextWhite, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                        Text("${clockText(s.seconds)} · ${phaseLabel(m.clock.phase)}", color = NeonGreen, fontSize = 22.sp)
-                        Text("${m.category} · ${m.periodMinutes} minutos por periodo", color = TextMuted)
+                        MatchScoreboard(m, score.home, score.away, clockText(s.seconds))
                         val threshold = m.periodMinutes * 60L * if (m.clock.phase in setOf(ClockPhase.SECOND, ClockPhase.PAUSED_SECOND, ClockPhase.FINISHED)) 2 else 1
                         if (s.seconds > threshold) Text("Tiempo adicional: ${clockText(s.seconds - threshold)}", color = TextMuted)
                         if (s.seconds >= 14_400 && m.clock.phase != ClockPhase.FINISHED) Text("Límite de 240 minutos alcanzado. El reloj se detuvo; cierra los periodos pendientes.", color = ErrorRed)
                         if (m.fromCache) Text("Sin confirmación del servidor: mostrando copia local.", color = TextMuted)
                         if (!s.calibrated) Text("Reloj aproximado hasta recuperar conexión.", color = TextMuted)
+                    }
+                    if (m.clock.phase == ClockPhase.FINISHED) {
+                        item { ActionButton("Resumen del partido", true) { showSummary = true } }
                     }
                     if (operator) {
                         item {
@@ -93,16 +131,30 @@ fun LiveMatchScreen(onBack: () -> Unit, vm: LiveMatchViewModel = viewModel()) {
                             actions.forEach { (action, label) -> ActionButton(label, !s.busy) { confirmClock = action } }
                             Text("El control del reloj requiere conexión. Puedes registrar eventos pendientes sin conexión.", color = TextMuted)
                             if (m.clock.phase != ClockPhase.READY) {
-                                Text(if (m.clock.phase == ClockPhase.FINISHED) "Agregar evento omitido" else "Registrar evento", color = TextWhite, fontWeight = FontWeight.Bold)
-                                LiveEventTypes.labels.filterKeys { it !in LiveEventTypes.periodTypes && it in s.catalog.enabled }
-                                    .entries.chunked(2).forEach { pair ->
+                                Text(
+                                    if (m.clock.phase == ClockPhase.FINISHED) "Agregar evento omitido" else "Registrar evento rápido",
+                                    color = TextWhite,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
+                                )
+                                val availableEvents = LiveEventTypes.labels
+                                    .filterKeys { it !in LiveEventTypes.periodTypes && it in s.catalog.enabled }
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    availableEvents.entries.chunked(3).forEach { rowEvents ->
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            pair.forEach { (type, label) ->
-                                                OutlinedButton(onClick = { editingEvent = null; voiding = false; editingType = type },
-                                                    enabled = !s.busy, modifier = Modifier.weight(1f)) { Text(label, color = NeonGreen) }
+                                            rowEvents.forEach { (type, label) ->
+                                                QuickEventButton(type, label, !s.busy, Modifier.weight(1f)) {
+                                                    editingEvent = null
+                                                    voiding = false
+                                                    editingType = type
+                                                }
+                                            }
+                                            repeat(3 - rowEvents.size) {
+                                                Spacer(Modifier.weight(1f))
                                             }
                                         }
                                     }
+                                }
                             }
                             if (m.ownerUid == vm.user.uid) TextButton(onClick = { catalog = !catalog }) { Text("Catálogo de ${m.category}", color = NeonGreen) }
                         }
@@ -128,7 +180,7 @@ fun LiveMatchScreen(onBack: () -> Unit, vm: LiveMatchViewModel = viewModel()) {
                             }
                         }
                     }
-                    item { Text("Cronología", color = TextWhite, fontWeight = FontWeight.Bold) }
+                    item { Text(if (operator) "Cronología del partido" else "Sucesos recientes", color = TextWhite, fontWeight = FontWeight.Bold) }
                     if (s.events.isEmpty()) item { Text("Aún no hay eventos confirmados.", color = TextMuted) }
                     items(s.events, key = { it.id }) { e ->
                         Card(colors = CardDefaults.cardColors(containerColor = CardBackground)) {
@@ -159,9 +211,11 @@ fun LiveMatchScreen(onBack: () -> Unit, vm: LiveMatchViewModel = viewModel()) {
         }
     }
 
-    if (create) CreateMatchDialog(s.busy, s.error, { create = false }, vm::create)
+    if (create) CreateMatchDialog(s.busy, s.error, { create = false }, lineupSource) { home, away, category, minutes, viewers, operators ->
+        vm.create(home, away, category, minutes, viewers, operators, lineupSource)
+    }
     editingType?.let { type ->
-        EventDialog(type, editingEvent, voiding, s.seconds, s.busy, s.error,
+        EventDialog(type, editingEvent, voiding, s.seconds, s.busy, s.error, s.match?.lineupSquad.orEmpty(),
             onDismiss = { editingType = null },
             onSave = { minutes, seconds, side, player, other, detail, observations, reason ->
                 vm.record(type, minutes, seconds, side, player, other, detail, observations, editingEvent, voiding, reason)
@@ -192,6 +246,86 @@ fun LiveMatchScreen(onBack: () -> Unit, vm: LiveMatchViewModel = viewModel()) {
     }
 }
 
+@Composable
+private fun QuickEventButton(
+    type: String,
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val icon = when (type) {
+        "goal", "penalty" -> Icons.Outlined.SportsSoccer
+        "yellow_card", "red_card" -> Icons.Outlined.Style
+        "substitution" -> Icons.Outlined.SwapHoriz
+        else -> Icons.Outlined.Flag
+    }
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 66.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = CardBackground, contentColor = TextWhite),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(label, fontSize = 12.sp, textAlign = TextAlign.Center, lineHeight = 15.sp)
+        }
+    }
+}
+
+@Composable
+private fun MatchScoreboard(match: LiveMatch, homeScore: Int, awayScore: Int, clock: String) {
+    val phase = match.clock.phase
+    val live = phase == ClockPhase.FIRST || phase == ClockPhase.SECOND
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CardBackground),
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (live) "● EN VIVO" else phaseLabel(phase),
+                    color = if (live) ErrorRed else TextMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                Text(clock, color = NeonGreen, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TeamScore(match.home, homeScore, Modifier.weight(1f))
+                Text("VS", color = TextMuted, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp))
+                TeamScore(match.away, awayScore, Modifier.weight(1f))
+            }
+            Text(
+                "${phaseLabel(phase)} · ${match.category} · ${match.periodMinutes} min por periodo",
+                color = TextMuted,
+                fontSize = 12.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TeamScore(team: String, score: Int, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(team, color = TextWhite, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+        Text(score.toString(), color = TextWhite, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
+    }
+}
+
 @Composable private fun ActionButton(label: String, enabled: Boolean, onClick: () -> Unit) {
     Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(),
         colors = ButtonDefaults.buttonColors(containerColor = NeonGreen, contentColor = DarkBackground)) { Text(label) }
@@ -199,7 +333,7 @@ fun LiveMatchScreen(onBack: () -> Unit, vm: LiveMatchViewModel = viewModel()) {
 @Composable private fun Input(label: String, value: String, changed: (String) -> Unit) {
     SportProInputField(label = label, value = value, onValueChange = changed, placeholder = label)
 }
-@Composable private fun CreateMatchDialog(busy: Boolean, error: String?, dismiss: () -> Unit,
+@Composable private fun CreateMatchDialog(busy: Boolean, error: String?, dismiss: () -> Unit, source: MatchLineupSource?,
     save: (String, String, String, String, String, String) -> Unit) {
     var home by rememberSaveable { mutableStateOf("") }; var away by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("") }; var minutes by rememberSaveable { mutableStateOf("45") }
@@ -208,17 +342,24 @@ fun LiveMatchScreen(onBack: () -> Unit, vm: LiveMatchViewModel = viewModel()) {
         title = { Text("Crear partido", color = TextWhite) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             error?.let { Text(it, color = ErrorRed) }
-            Input("Equipo local", home) { home = it }; Input("Equipo visitante", away) { away = it }
-            Input("Categoría", category) { category = it }; Input("Minutos por periodo", minutes) { minutes = it }
+            if (source == null) {
+                Input("Equipo local", home) { home = it }
+                Input("Equipo visitante", away) { away = it }
+                Input("Categoría", category) { category = it }
+            } else {
+                Text("${source.team.name} vs. ${source.callup.opponent}", fontWeight = FontWeight.Bold)
+                Text("${source.team.category} · ${source.lineup.formation}", color = TextMuted)
+            }
+            Input("Minutos por periodo", minutes) { minutes = it }
             Input("Identificadores de espectadores (separados por coma)", viewers) { viewers = it }
             Input("Identificadores de otros operadores (opcional)", operators) { operators = it }
             Text("Los espectadores comparten su identificador desde Partidos en vivo. Otros operadores necesitan un rol DT/ADM aprobado. El partido solo será visible para los participantes indicados.", color = TextMuted)
         }},
-        confirmButton = { TextButton(enabled = !busy, onClick = { save(home, away, category, minutes, viewers, operators) }) { Text(if(busy) "Guardando…" else "Crear", color = NeonGreen) } },
+        confirmButton = { TextButton(enabled = !busy, onClick = { save(source?.team?.name ?: home, source?.callup?.opponent ?: away, source?.team?.category ?: category, minutes, viewers, operators) }) { Text(if(busy) "Guardando…" else "Crear", color = NeonGreen) } },
         dismissButton = { TextButton(enabled = !busy, onClick = dismiss) { Text("Cancelar", color = TextMuted) } })
 }
 @Composable private fun EventDialog(type: String, event: LiveEvent?, voiding: Boolean, now: Long, busy: Boolean,
-    error: String?, onDismiss: () -> Unit, onSave: (String,String,String,String,String,String,String,String) -> Unit) {
+    error: String?, squad: List<String>, onDismiss: () -> Unit, onSave: (String,String,String,String,String,String,String,String) -> Unit) {
     val initial = event?.seconds?.toLong() ?: now
     var minutes by rememberSaveable { mutableStateOf((initial / 60).toString()) }
     var seconds by rememberSaveable { mutableStateOf((initial % 60).toString()) }
@@ -238,12 +379,18 @@ fun LiveMatchScreen(onBack: () -> Unit, vm: LiveMatchViewModel = viewModel()) {
                     Column(Modifier.weight(1f)) { Input("Segundo", seconds) { seconds = it } }
                 }
                 Row {
-                    FilterChip(selected = side == "HOME", onClick = { side = "HOME" }, label = { Text("Local") })
+                    FilterChip(selected = side == "HOME", onClick = { if (side != "HOME" && squad.isNotEmpty()) { player = ""; other = "" }; side = "HOME" }, label = { Text("Local") })
                     Spacer(Modifier.width(8.dp))
-                    FilterChip(selected = side == "AWAY", onClick = { side = "AWAY" }, label = { Text("Visitante") })
+                    FilterChip(selected = side == "AWAY", onClick = { if (side != "AWAY" && squad.isNotEmpty()) { player = ""; other = "" }; side = "AWAY" }, label = { Text("Visitante") })
                 }
-                Input(if(type == "substitution") "Jugador que sale (opcional)" else "Jugador (opcional)", player) { player = it }
-                if(type == "substitution") Input("Jugador que entra (opcional)", other) { other = it }
+                val label = if (type == "substitution") "Jugador que sale" else "Jugador"
+                if (side == "HOME" && squad.isNotEmpty()) {
+                    LineupPlayerPicker(label, squad, player) { player = it }
+                    if (type == "substitution") LineupPlayerPicker("Jugador que entra", squad, other) { other = it }
+                } else {
+                    Input("$label (opcional)", player) { player = it }
+                    if (type == "substitution") Input("Jugador que entra (opcional)", other) { other = it }
+                }
                 Text("Vacío significa jugador no identificado. Registra solo datos deportivos necesarios.", color = TextMuted)
                 Input(if(type == "goal") "Tipo de jugada (obligatorio)" else if(type.endsWith("card")) "Motivo (obligatorio)" else "Detalle (opcional)", detail) { detail = it }
                 Input("Observaciones (opcional)", observations) { observations = it }
@@ -253,6 +400,21 @@ fun LiveMatchScreen(onBack: () -> Unit, vm: LiveMatchViewModel = viewModel()) {
         confirmButton = { TextButton(enabled = !busy, onClick = { onSave(minutes, seconds, side, player, other, detail, observations, reason) }) {
             Text(if(busy) "Guardando…" else if(voiding) "Confirmar anulación" else "Guardar", color = NeonGreen) } },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancelar", color = TextMuted) } })
+}
+@Composable
+private fun LineupPlayerPicker(label: String, squad: List<String>, value: String, onChange: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("$label · ${value.ifBlank { "Sin identificar" }}")
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 280.dp)) {
+            DropdownMenuItem(text = { Text("Sin identificar") }, onClick = { onChange(""); expanded = false })
+            squad.distinct().forEach { name ->
+                DropdownMenuItem(text = { Text(name) }, onClick = { onChange(name); expanded = false })
+            }
+        }
+    }
 }
 private fun clockText(seconds: Long) = "%02d:%02d".format(seconds / 60, seconds % 60)
 private fun phaseLabel(phase: ClockPhase) = when(phase) {

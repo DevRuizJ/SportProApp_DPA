@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -50,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,8 +64,10 @@ import com.dpa.sportpro.data.model.AcademyCategory
 import com.dpa.sportpro.data.model.TrainingExercise
 import com.dpa.sportpro.data.model.TrainingSession
 import com.dpa.sportpro.data.repository.AcademyRepository
+import com.dpa.sportpro.data.repository.SportsTeam
 import com.dpa.sportpro.data.repository.TrainingSessionRepository
 import com.dpa.sportpro.model.UserRole
+import com.dpa.sportpro.ui.components.SportProScreenHeader
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
 import com.dpa.sportpro.ui.theme.ErrorRed
@@ -74,6 +77,7 @@ import com.dpa.sportpro.ui.theme.TextMuted
 import com.dpa.sportpro.ui.theme.TextWhite
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.UUID
 import java.util.Locale
 
 private val exerciseIntensities = listOf("Baja", "Media", "Alta")
@@ -87,7 +91,14 @@ private val fallbackCategories =
     )
 
 @Composable
-fun TrainingPlannerScreen(viewerRole: UserRole, viewerName: String, onBackClick: () -> Unit) {
+fun TrainingPlannerScreen(
+    viewerRole: UserRole,
+    viewerName: String,
+    onBackClick: () -> Unit,
+    team: SportsTeam? = null,
+    remoteState: TeamTrainingState? = null,
+    saveTeamSession: ((TrainingSession, () -> Unit) -> Unit)? = null,
+) {
     if (viewerRole != UserRole.COACH) {
         Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
             Column(
@@ -117,7 +128,10 @@ fun TrainingPlannerScreen(viewerRole: UserRole, viewerName: String, onBackClick:
                 .distinctBy { it.name.lowercase(Locale.ROOT) }
                 .ifEmpty { fallbackCategories }
         }
-    val categoryOptions = coachCategories.map { "${it.name} (${it.coachName})" }
+    val categoryOptions = if (team != null) listOf(team.category)
+        else coachCategories.map { "${it.name} (${it.coachName})" }
+    val savedSessions = remoteState?.trainings?.map { it.session } ?: sessionRepository.sessions
+    var requestId by rememberSaveable(team?.id) { mutableStateOf(UUID.randomUUID().toString()) }
 
     var selectedDate by remember { mutableStateOf(todayAsString()) }
     var startTime by remember { mutableStateOf("16:00") }
@@ -133,29 +147,17 @@ fun TrainingPlannerScreen(viewerRole: UserRole, viewerName: String, onBackClick:
         Column(
             modifier =
                 Modifier.fillMaxSize()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 24.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBackClick) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Volver",
-                        tint = TextWhite,
-                    )
-                }
-                Text(
-                    "Planificar Sesión",
-                    modifier = Modifier.padding(start = 6.dp),
-                    color = TextWhite,
-                    fontSize = 25.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            SportProScreenHeader(
+                title = "Planificar Sesión",
+                subtitle = team?.name,
+                modifier = Modifier.padding(top = 12.dp, bottom = 14.dp),
+                onBack = onBackClick,
+            )
 
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 PickerField(
@@ -279,7 +281,7 @@ fun TrainingPlannerScreen(viewerRole: UserRole, viewerName: String, onBackClick:
                 )
             }
 
-            formError?.let {
+            (formError ?: remoteState?.error)?.let {
                 Text(
                     it,
                     color = ErrorRed,
@@ -287,6 +289,8 @@ fun TrainingPlannerScreen(viewerRole: UserRole, viewerName: String, onBackClick:
                     modifier = Modifier.padding(top = 10.dp),
                 )
             }
+
+            Spacer(Modifier.height(10.dp))
 
             Button(
                 onClick = {
@@ -299,21 +303,30 @@ fun TrainingPlannerScreen(viewerRole: UserRole, viewerName: String, onBackClick:
                         formError =
                             "Completa lugar, categoría, objetivo y agrega al menos un ejercicio."
                     } else {
-                        sessionRepository.saveSession(
-                            date = selectedDate,
-                            startTime = startTime,
-                            venue = venue,
-                            category = category,
-                            objective = objective,
-                            exercises = selectedExercises,
+                        val session = TrainingSession(
+                            requestId, selectedDate, startTime, venue.trim(),
+                            category.trim(), objective.trim(), selectedExercises.toList(),
                         )
-                        venue = ""
-                        objective = ""
-                        selectedExercises.clear()
-                        formError = null
+                        val clear = {
+                            venue = ""
+                            objective = ""
+                            selectedExercises.clear()
+                            requestId = UUID.randomUUID().toString()
+                            formError = null
+                        }
+                        if (saveTeamSession != null) {
+                            saveTeamSession(session, clear)
+                        } else {
+                            sessionRepository.saveSession(
+                                date = session.date, startTime = session.startTime, venue = session.venue,
+                                category = session.category, objective = session.objective, exercises = session.exercises,
+                            )
+                            clear()
+                        }
                     }
                 },
-                modifier = Modifier.fillMaxWidth().height(60.dp),
+                enabled = remoteState?.busy != true,
+                modifier = Modifier.fillMaxWidth().height(54.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
                 contentPadding = PaddingValues(vertical = 12.dp),
@@ -327,7 +340,7 @@ fun TrainingPlannerScreen(viewerRole: UserRole, viewerName: String, onBackClick:
                 )
             }
 
-            if (sessionRepository.sessions.isNotEmpty()) {
+            if (savedSessions.isNotEmpty()) {
                 Text(
                     "Sesiones Guardadas",
                     color = TextWhite,
@@ -335,7 +348,7 @@ fun TrainingPlannerScreen(viewerRole: UserRole, viewerName: String, onBackClick:
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(top = 30.dp, bottom = 12.dp),
                 )
-                sessionRepository.sessions
+                savedSessions
                     .sortedByDescending { it.date + it.startTime }
                     .forEach { savedSession ->
                         SavedSessionCard(savedSession)

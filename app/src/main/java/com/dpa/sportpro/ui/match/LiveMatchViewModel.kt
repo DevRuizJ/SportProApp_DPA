@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.dpa.sportpro.data.local.PendingMatchEvent
+import com.dpa.sportpro.data.repository.MatchLineupSource
 import com.dpa.sportpro.data.repository.*
 import com.dpa.sportpro.domain.match.*
 import com.dpa.sportpro.model.UserRole
@@ -105,9 +106,12 @@ class LiveMatchViewModel(application: Application, private val saved: SavedState
         }
     }
 
-    fun create(home: String, away: String, category: String, minutes: String, viewers: String, operators: String) = action {
-        val requestId = saved.get<String>("createId") ?: java.util.UUID.randomUUID().toString().also { saved["createId"] = it }
-        val id = repository.create(home, away, category, minutes.toIntOrNull() ?: 0, parseUids(viewers), parseUids(operators), requestId)
+    fun create(
+        home: String, away: String, category: String, minutes: String, viewers: String, operators: String,
+        lineupSource: MatchLineupSource? = null,
+    ) = action {
+        val requestId = lineupSource?.callup?.id ?: saved.get<String>("createId") ?: java.util.UUID.randomUUID().toString().also { saved["createId"] = it }
+        val id = repository.create(home, away, category, minutes.toIntOrNull() ?: 0, parseUids(viewers), parseUids(operators), requestId, lineupSource)
         saved.remove<String>("createId")
         select(id)
         mutable.update { it.copy(completedAction = it.completedAction + 1, notice = "Partido guardado y confirmado por el servidor.") }

@@ -23,10 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
@@ -39,7 +37,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -68,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dpa.sportpro.data.model.Academy
 import com.dpa.sportpro.data.model.AcademyCategory
+import com.dpa.sportpro.ui.components.SportProScreenHeader
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
 import com.dpa.sportpro.ui.theme.InputBorder
@@ -94,37 +92,11 @@ fun AcademiesScreen(onBackClick: () -> Unit, viewModel: AcademiesViewModel = vie
     Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onBackClick, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Volver",
-                            tint = TextWhite,
-                        )
-                    }
-                    Text(
-                        text = "Academias",
-                        modifier = Modifier.weight(1f).padding(start = 8.dp),
-                        color = TextWhite,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    IconButton(
-                        onClick = {},
-                        modifier =
-                            Modifier.background(CardBackground, RoundedCornerShape(14.dp))
-                                .size(48.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.Notifications,
-                            contentDescription = "Notificaciones",
-                            tint = TextWhite,
-                        )
-                    }
-                }
+                SportProScreenHeader(
+                    title = "Academias",
+                    modifier = Modifier.padding(top = 12.dp, bottom = 14.dp),
+                    onBack = onBackClick,
+                )
 
                 OutlinedTextField(
                     value = searchQuery,
@@ -139,7 +111,7 @@ fun AcademiesScreen(onBackClick: () -> Unit, viewModel: AcademiesViewModel = vie
                     colors = academyTextFieldColors(),
                 )
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 val filteredAcademies =
                     state.academies.filter {

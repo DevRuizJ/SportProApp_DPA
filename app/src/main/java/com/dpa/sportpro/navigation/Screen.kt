@@ -9,6 +9,10 @@ sealed class Screen(val route: String) {
 
     data object AccountSecurity : Screen("account-security")
 
+    data object Tryouts : Screen("tryouts")
+
+    data object Statistics : Screen("statistics")
+
     data object LiveMatches : Screen("live-matches")
 
     data object ClubAccess : Screen("club-access")
@@ -17,27 +21,27 @@ sealed class Screen(val route: String) {
 
     data object PlayerProfile : Screen("player-profile/{viewerRole}/{viewerName}") {
         fun createRoute(viewerRole: String, viewerName: String): String =
-            "player-profile/$viewerRole/${android.net.Uri.encode(viewerName)}"
+            "player-profile/$viewerRole/${android.net.Uri.encode(viewerName.ifBlank { " " })}"
     }
 
     data object TrainingPlanner : Screen("training-planner/{viewerRole}/{viewerName}") {
         fun createRoute(viewerRole: String, viewerName: String): String =
-            "training-planner/$viewerRole/${android.net.Uri.encode(viewerName)}"
+            "training-planner/$viewerRole/${android.net.Uri.encode(viewerName.ifBlank { " " })}"
     }
 
     data object MonthlyFees : Screen("monthly-fees/{viewerRole}/{viewerName}") {
         fun createRoute(viewerRole: String, viewerName: String): String =
-            "monthly-fees/$viewerRole/${android.net.Uri.encode(viewerName)}"
+            "monthly-fees/$viewerRole/${android.net.Uri.encode(viewerName.ifBlank { " " })}"
     }
 
     data object Attendance : Screen("attendance/{viewerRole}/{viewerName}") {
         fun createRoute(viewerRole: String, viewerName: String): String =
-            "attendance/$viewerRole/${android.net.Uri.encode(viewerName)}"
+            "attendance/$viewerRole/${android.net.Uri.encode(viewerName.ifBlank { " " })}"
     }
 
     data object Convocations : Screen("convocations/{viewerRole}/{viewerName}") {
         fun createRoute(viewerRole: String, viewerName: String): String =
-            "convocations/$viewerRole/${android.net.Uri.encode(viewerName)}"
+            "convocations/$viewerRole/${android.net.Uri.encode(viewerName.ifBlank { " " })}"
     }
 
     data object TacticalLineup : Screen("tactical-lineup/{viewerRole}/{convocationId}") {
@@ -51,7 +55,7 @@ sealed class Screen(val route: String) {
 
     data object Home : Screen("home/{roleCode}/{userName}") {
         fun createRoute(roleCode: String, userName: String): String {
-            return "home/$roleCode/${android.net.Uri.encode(userName)}"
+            return "home/$roleCode/${android.net.Uri.encode(userName.ifBlank { " " })}"
         }
     }
 }

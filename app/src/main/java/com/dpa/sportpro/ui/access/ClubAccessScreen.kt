@@ -1,7 +1,10 @@
 package com.dpa.sportpro.ui.access
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -9,12 +12,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dpa.sportpro.data.repository.*
 import com.dpa.sportpro.model.UserRole
+import com.dpa.sportpro.ui.bulletins.ClubAnnouncementsScreen
+import com.dpa.sportpro.ui.bulletins.PublishTryoutScreen
+import com.dpa.sportpro.ui.community.ClubCommunityScreen
+import com.dpa.sportpro.ui.components.SportProScreenHeader
+import com.dpa.sportpro.ui.fees.ClubFeesScreen
 import com.dpa.sportpro.ui.theme.*
 import java.text.DateFormat
 
@@ -23,6 +32,10 @@ fun ClubAccessScreen(onBack: () -> Unit, vm: ClubAccessViewModel = viewModel()) 
     val s by vm.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(if(vm.user.role == UserRole.PARENT) "children" else "clubs") }
     var showTeams by rememberSaveable { mutableStateOf(false) }
+    var identityPlayerId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showOwnIdentity by rememberSaveable { mutableStateOf(false) }
+    var feePlayerId by rememberSaveable { mutableStateOf<String?>(null) }
+    var bulletin by rememberSaveable { mutableStateOf<String?>(null) }
     var form by rememberSaveable { mutableStateOf<String?>(null) }
     var decision by remember { mutableStateOf<Pair<Any, String>?>(null) }
     val admin = vm.isAdmin(s)
@@ -31,26 +44,75 @@ fun ClubAccessScreen(onBack: () -> Unit, vm: ClubAccessViewModel = viewModel()) 
         TeamsScreen(checkNotNull(s.selected), admin, onBack = { showTeams = false })
         return
     }
+    val linkPlayer = s.players.firstOrNull { it.id == identityPlayerId }.takeIf { admin }
+    if (linkPlayer != null || showOwnIdentity && vm.user.role == UserRole.PLAYER) {
+        val close = { identityPlayerId = null; showOwnIdentity = false }
+        BackHandler(onBack = close)
+        PlayerIdentityScreen(onBack = close, adminPlayer = linkPlayer)
+        return
+    }
+    val familyPlayer = s.children.firstOrNull { it.playerId == feePlayerId && it.status == "APPROVED" }
+    val adminPlayer = s.players.firstOrNull { it.id == feePlayerId }.takeIf { admin }
+    val selectedFeePlayer = feePlayerId
+    if (selectedFeePlayer != null && (familyPlayer != null || adminPlayer != null)) {
+        val close = { feePlayerId = null }
+        BackHandler(onBack = close)
+        ClubFeesScreen(
+            selectedFeePlayer, adminPlayer?.name ?: familyPlayer?.playerName.orEmpty(),
+            canEdit = adminPlayer != null, onBack = close,
+        )
+        return
+    }
+    val club = s.selected
+    val membership = s.own.firstOrNull { it.clubId == club?.id && it.status == "APPROVED" }
+    if (club != null && bulletin != null) {
+        val close = { bulletin = null }
+        BackHandler(onBack = close)
+        when (bulletin) {
+            "announcements" -> if (admin || membership != null) {
+                ClubAnnouncementsScreen(club.id, canPublish = admin || membership?.role == "DT", onBack = close)
+                return
+            }
+            "community" -> if (admin || membership != null) {
+                ClubCommunityScreen(club.id, admin, onBack = close)
+                return
+            }
+            "tryout" -> if (admin) {
+                PublishTryoutScreen(club.id, onBack = close)
+                return
+            }
+        }
+    }
     BackHandler(s.selected != null) { vm.back() }
     Surface(color = DarkBackground, modifier = Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().imePadding().padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(vertical = 20.dp),
+        LazyColumn(Modifier.fillMaxSize().imePadding().padding(horizontal = 24.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                TextButton(onClick = { if(s.selected != null) vm.back() else onBack() }) { Text("Volver", color = NeonGreen) }
-                Text(s.selected?.name ?: "Clubes y vinculaciones", color = TextWhite, fontSize = 24.sp)
-                if (s.platform) Text("Administración de plataforma", color = NeonGreen)
+                SportProScreenHeader(
+                    title = s.selected?.name ?: "Clubes y vinculaciones",
+                    subtitle = "Administración de plataforma".takeIf { s.platform },
+                    onBack = { if (s.selected != null) vm.back() else onBack() },
+                )
                 s.error?.let { Text(it, color = ErrorRed) }
                 s.notice?.let { Text(it, color = NeonGreen) }
                 if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = NeonGreen)
                 AccessButton("Actualizar", !s.busy, vm::refresh)
+                if (vm.user.role == UserRole.PLAYER && s.selected == null) {
+                    AccessButton("Mis fichas deportivas", !s.busy) { showOwnIdentity = true }
+                }
             }
             if (s.selected == null) {
                 item {
-                    Row {
-                        TextButton(onClick = { tab = "clubs" }) { Text("Clubes", color = NeonGreen) }
-                        TextButton(onClick = { tab = "requests" }) { Text("Mis solicitudes", color = NeonGreen) }
-                        if(vm.user.role == UserRole.PARENT) TextButton(onClick = { tab = "children" }) { Text("Mis hijos", color = NeonGreen) }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(selected = tab == "clubs", onClick = { tab = "clubs" }, label = { Text("Clubes") })
+                        FilterChip(selected = tab == "requests", onClick = { tab = "requests" }, label = { Text("Mis solicitudes") })
+                        if (vm.user.role == UserRole.PARENT) {
+                            FilterChip(selected = tab == "children", onClick = { tab = "children" }, label = { Text("Mis hijos") })
+                        }
                     }
                 }
                 when(tab) {
@@ -70,11 +132,14 @@ fun ClubAccessScreen(onBack: () -> Unit, vm: ClubAccessViewModel = viewModel()) 
                         if(s.children.isEmpty()) item { Text("No tienes vínculos. Solicita una invitación al administrador del club.", color = TextMuted) }
                         items(s.children, key = { it.id }) { child ->
                             AccessCard {
-                                Text(child.playerName, color = TextWhite)
+                                Text(child.playerName, color = TextWhite, fontWeight = FontWeight.Bold)
                                 Text("${child.category} · ${child.clubName}", color = TextMuted)
                                 Text(statusLabel(child.status), color = NeonGreen)
                                 if(child.reason.isNotBlank()) Text(child.reason, color = TextMuted)
-                                if(child.status == "APPROVED") AccessButton("Ver perfil deportivo", !s.busy) { vm.child(child) }
+                                if (child.status == "APPROVED") {
+                                    AccessButton("Ver perfil deportivo", !s.busy) { vm.child(child) }
+                                    AccessButton("Ver mensualidades", !s.busy) { feePlayerId = child.playerId }
+                                }
                             }
                         }
                     }
@@ -83,7 +148,7 @@ fun ClubAccessScreen(onBack: () -> Unit, vm: ClubAccessViewModel = viewModel()) 
                         if(s.clubs.isEmpty() && !s.busy) item { Text("No hay clubes disponibles. La autoridad de plataforma debe crear el primer club.", color = TextMuted) }
                         items(s.clubs, key = { it.id }) { club ->
                             AccessCard {
-                                Text(club.name, color = TextWhite)
+                                Text(club.name, color = TextWhite, fontWeight = FontWeight.Bold)
                                 Text(club.description, color = TextMuted)
                                 val membership = s.own.firstOrNull { it.clubId == club.id }
                                 membership?.let { Text("${roleLabel(it.role)} · ${statusLabel(it.status)}", color = NeonGreen) }
@@ -96,6 +161,11 @@ fun ClubAccessScreen(onBack: () -> Unit, vm: ClubAccessViewModel = viewModel()) 
             } else {
                 val own = s.own.firstOrNull { it.clubId == s.selected?.id }
                 item {
+                    if (admin || membership != null) {
+                        AccessButton("Comunidad del club", !s.busy) { bulletin = "community" }
+                        AccessButton("Anuncios del club", !s.busy) { bulletin = "announcements" }
+                    }
+                    if (admin) AccessButton("Publicar prueba abierta", !s.busy) { bulletin = "tryout" }
                     if(own == null) AccessButton("Solicitar rol en este club", !s.busy) { form = "role" }
                     else Text("${roleLabel(own.role)} · ${statusLabel(own.status)}", color = NeonGreen)
                     if(admin || own?.let { it.status == "APPROVED" && it.role == "DT" } == true) {
@@ -124,6 +194,8 @@ fun ClubAccessScreen(onBack: () -> Unit, vm: ClubAccessViewModel = viewModel()) 
                         AccessCard {
                             Text("${player.name} · ${player.category}", color = TextWhite)
                             AccessButton("Invitar apoderado", !s.busy) { vm.invite(player) }
+                            AccessButton("Vincular cuenta del jugador", !s.busy) { identityPlayerId = player.id }
+                            AccessButton("Gestionar mensualidades", !s.busy) { feePlayerId = player.id }
                         }
                     }
                     if(s.morePlayers) item { AccessButton("Más jugadores", !s.busy, vm::morePlayers) }
@@ -216,7 +288,7 @@ fun ClubAccessScreen(onBack: () -> Unit, vm: ClubAccessViewModel = viewModel()) 
 }
 
 @Composable private fun AccessCard(content: @Composable ColumnScope.() -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = CardBackground)) {
+    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = CardBackground)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
     }
 }
