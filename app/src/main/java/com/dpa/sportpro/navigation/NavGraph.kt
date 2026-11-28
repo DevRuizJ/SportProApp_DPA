@@ -46,6 +46,7 @@ import com.dpa.sportpro.ui.attendance.AttendanceScreen
 import com.dpa.sportpro.ui.chronicle.MatchChronicleScreen
 import com.dpa.sportpro.ui.convocation.ConvocationScreen
 import com.dpa.sportpro.ui.events.EventCatalogScreen
+import com.dpa.sportpro.ui.family.FamilyLinksScreen
 import com.dpa.sportpro.ui.fees.MonthlyFeesScreen
 import com.dpa.sportpro.ui.home.HomeScreen
 import com.dpa.sportpro.ui.home.GlobalNavigationDrawer
@@ -84,6 +85,7 @@ fun SportProNavGraph(
             currentRoute == Screen.Moderation.route -> "moderation"
             currentRoute == Screen.Academies.route -> "academies"
             currentRoute == Screen.PlayerProfile.route -> "player-profile"
+            currentRoute == Screen.FamilyLinks.route -> "family-links"
             currentRoute == Screen.TrainingPlanner.route -> "training"
             currentRoute == Screen.MonthlyFees.route -> "monthly-fees"
             currentRoute == Screen.Attendance.route -> "attendance"
@@ -113,7 +115,11 @@ fun SportProNavGraph(
             }
             "academies" -> navController.navigate(Screen.Academies.route)
             "player-profile" ->
-                navController.navigate(Screen.PlayerProfile.createRoute(role.code, user.names))
+                navController.navigate(
+                    Screen.PlayerProfile.createRoute(role.code, user.uid, user.names)
+                )
+            "family-links" ->
+                navController.navigate(Screen.FamilyLinks.createRoute(role.code, user.uid))
             "training" ->
                 navController.navigate(Screen.TrainingPlanner.createRoute(role.code, user.names))
             "monthly-fees" ->
@@ -270,6 +276,7 @@ fun SportProNavGraph(
             arguments =
                 listOf(
                     navArgument("viewerRole") { type = NavType.StringType },
+                    navArgument("viewerId") { type = NavType.StringType },
                     navArgument("viewerName") { type = NavType.StringType },
                 ),
         ) { backStackEntry ->
@@ -278,8 +285,26 @@ fun SportProNavGraph(
                     ?: UserRole.PLAYER
             PlayerTechnicalProfileScreen(
                 viewerRole = viewerRole,
+                viewerId = backStackEntry.arguments?.getString("viewerId").orEmpty(),
                 viewerName = backStackEntry.arguments?.getString("viewerName").orEmpty(),
                 onBackClick = { navController.popBackStack() },
+            )
+        }
+
+        composable(
+            route = Screen.FamilyLinks.route,
+            arguments = listOf(
+                navArgument("viewerRole") { type = NavType.StringType },
+                navArgument("viewerId") { type = NavType.StringType }
+            )
+        ) { backStackEntry ->
+            val viewerRole =
+                UserRole.fromCode(backStackEntry.arguments?.getString("viewerRole").orEmpty())
+                    ?: UserRole.PLAYER
+            FamilyLinksScreen(
+                viewerRole = viewerRole,
+                viewerId = backStackEntry.arguments?.getString("viewerId").orEmpty(),
+                onBackClick = { navController.popBackStack() }
             )
         }
 

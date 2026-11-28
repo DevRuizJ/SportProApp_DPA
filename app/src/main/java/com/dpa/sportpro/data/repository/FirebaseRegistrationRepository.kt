@@ -15,7 +15,15 @@ interface UserRegistrationRepository {
         role: UserRole,
         birthDate: String,
         birthDateMillis: Long?,
-        isMinor: Boolean
+        isMinor: Boolean,
+        guardianName: String,
+        guardianEmail: String,
+        guardianPhone: String,
+        guardianRelationship: String,
+        adultContactName: String,
+        adultContactEmail: String,
+        adultContactPhone: String,
+        adultContactRelationship: String
     )
 }
 
@@ -31,16 +39,43 @@ class FirebaseRegistrationRepository(
         role: UserRole,
         birthDate: String,
         birthDateMillis: Long?,
-        isMinor: Boolean
+        isMinor: Boolean,
+        guardianName: String,
+        guardianEmail: String,
+        guardianPhone: String,
+        guardianRelationship: String,
+        adultContactName: String,
+        adultContactEmail: String,
+        adultContactPhone: String,
+        adultContactRelationship: String
     ) {
         require(role != UserRole.ADMIN) {
             "Las cuentas de administrador deben ser habilitadas por el propietario del proyecto."
+        }
+        val normalizedEmail = email.trim().lowercase()
+        if (role == UserRole.PARENT) {
+            require(!isMinor) { "El apoderado debe ser mayor de edad." }
+        }
+        if (role == UserRole.PLAYER && isMinor) {
+            require(
+                guardianName.isNotBlank() && guardianEmail.isNotBlank() &&
+                    guardianPhone.isNotBlank() && guardianRelationship.isNotBlank()
+            ) { "Completa los datos del apoderado del jugador menor." }
+            require(guardianEmail.trim().lowercase() != normalizedEmail) {
+                "El correo del apoderado debe ser distinto al del jugador."
+            }
+        }
+        if (role == UserRole.PLAYER && !isMinor) {
+            require(
+                adultContactName.isNotBlank() && adultContactPhone.isNotBlank() &&
+                    adultContactRelationship.isNotBlank()
+            ) { "Completa el contacto adulto de emergencia." }
         }
         val user = auth.createUserWithEmailAndPassword(email, password).await().user
             ?: error("Firebase Auth no devolvio el usuario creado.")
         val userData = mapOf(
             "uid" to user.uid,
-            "email" to email,
+            "email" to normalizedEmail,
             "names" to names,
             "lastNames" to lastNames,
             "role" to role.code,
@@ -48,11 +83,40 @@ class FirebaseRegistrationRepository(
             "birthDate" to birthDate,
             "birthDateMillis" to birthDateMillis,
             "isMinor" to isMinor,
+            "guardianName" to guardianName.trim(),
+            "guardianEmail" to guardianEmail.trim().lowercase(),
+            "guardianPhone" to guardianPhone.trim(),
+            "guardianRelationship" to guardianRelationship.trim(),
+            "guardianLinkStatus" to if (role == UserRole.PLAYER && isMinor) "PENDING" else "NOT_REQUIRED",
+            "pendingGuardianEmails" to if (role == UserRole.PLAYER && isMinor) {
+                listOf(guardianEmail.trim().lowercase())
+            } else {
+                emptyList<String>()
+            },
+            "adultContactName" to if (isMinor) guardianName.trim() else adultContactName.trim(),
+            "adultContactEmail" to if (isMinor) guardianEmail.trim().lowercase() else adultContactEmail.trim().lowercase(),
+            "adultContactPhone" to if (isMinor) guardianPhone.trim() else adultContactPhone.trim(),
+            "adultContactRelationship" to if (isMinor) guardianRelationship.trim() else adultContactRelationship.trim(),
             "isActive" to true,
             "isVerified" to false,
             "verificationStatus" to "NOT_REQUESTED",
             "createdAt" to FieldValue.serverTimestamp()
         )
         firestore.collection("users").document(user.uid).set(userData).await()
+        if (role == UserRole.PLAYER && isMinor) {
+            firestore.collection("guardian_link_requests").document(user.uid).set(
+                mapOf(
+                    "playerId" to user.uid,
+                    "playerName" to "$names $lastNames".trim(),
+                    "playerEmail" to normalizedEmail,
+                    "guardianEmail" to guardianEmail.trim().lowercase(),
+                    "guardianName" to guardianName.trim(),
+                    "guardianPhone" to guardianPhone.trim(),
+                    "guardianRelationship" to guardianRelationship.trim(),
+                    "status" to "PENDING",
+                    "createdAtMillis" to System.currentTimeMillis()
+                )
+            ).await()
+        }
     }
 }

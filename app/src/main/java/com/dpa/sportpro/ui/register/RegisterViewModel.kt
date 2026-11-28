@@ -30,8 +30,12 @@ class RegisterViewModel(
             currentState.copy(
                 selectedRole = role,
                 roleError = null,
-                // Clear birth date error if switching to a role that doesn't require it
-                birthDateError = if (!role.requiresBirthDate) null else currentState.birthDateError,
+                birthDateError = if (role == UserRole.PARENT && currentState.isMinor) {
+                    "El apoderado debe ser mayor de edad."
+                } else {
+                    null
+                },
+                contactError = null,
             )
         }
     }
@@ -67,9 +71,46 @@ class RegisterViewModel(
                 birthDate = formattedDate,
                 birthDateMillis = timeInMillis,
                 isMinor = isMinor,
-                birthDateError = null,
+                birthDateError = if (it.selectedRole == UserRole.PARENT && isMinor) {
+                    "El apoderado debe ser mayor de edad."
+                } else {
+                    null
+                },
+                contactError = null,
             )
         }
+    }
+
+    fun onGuardianNameChanged(value: String) = _uiState.update {
+        it.copy(guardianName = value, contactError = null)
+    }
+
+    fun onGuardianEmailChanged(value: String) = _uiState.update {
+        it.copy(guardianEmail = value, contactError = null)
+    }
+
+    fun onGuardianPhoneChanged(value: String) = _uiState.update {
+        it.copy(guardianPhone = value, contactError = null)
+    }
+
+    fun onGuardianRelationshipChanged(value: String) = _uiState.update {
+        it.copy(guardianRelationship = value, contactError = null)
+    }
+
+    fun onAdultContactNameChanged(value: String) = _uiState.update {
+        it.copy(adultContactName = value, contactError = null)
+    }
+
+    fun onAdultContactEmailChanged(value: String) = _uiState.update {
+        it.copy(adultContactEmail = value, contactError = null)
+    }
+
+    fun onAdultContactPhoneChanged(value: String) = _uiState.update {
+        it.copy(adultContactPhone = value, contactError = null)
+    }
+
+    fun onAdultContactRelationshipChanged(value: String) = _uiState.update {
+        it.copy(adultContactRelationship = value, contactError = null)
     }
 
     fun onPasswordChanged(password: String) {
@@ -117,7 +158,41 @@ class RegisterViewModel(
             if (state.selectedRole?.requiresBirthDate == true && state.birthDate.isBlank()) {
                 isValid = false
                 "Debe seleccionar su fecha de nacimiento."
+            } else if (state.selectedRole == UserRole.PARENT && state.isMinor) {
+                isValid = false
+                "El apoderado debe ser mayor de edad."
             } else null
+
+        val contactError = when {
+            state.selectedRole == UserRole.PLAYER && state.isMinor &&
+                (state.guardianName.isBlank() || state.guardianEmail.isBlank() ||
+                    state.guardianPhone.isBlank() || state.guardianRelationship.isBlank()) -> {
+                isValid = false
+                "Completa nombre, correo, teléfono y parentesco del apoderado."
+            }
+            state.selectedRole == UserRole.PLAYER && state.isMinor &&
+                !isValidEmail(state.guardianEmail) -> {
+                isValid = false
+                "Ingresa un correo válido para el apoderado."
+            }
+            state.selectedRole == UserRole.PLAYER && state.isMinor &&
+                state.guardianEmail.trim().equals(state.email.trim(), ignoreCase = true) -> {
+                isValid = false
+                "El correo del apoderado debe ser distinto al del jugador."
+            }
+            state.selectedRole == UserRole.PLAYER && !state.isMinor &&
+                (state.adultContactName.isBlank() || state.adultContactPhone.isBlank() ||
+                    state.adultContactRelationship.isBlank()) -> {
+                isValid = false
+                "Completa nombre, teléfono y parentesco del contacto adulto."
+            }
+            state.selectedRole == UserRole.PLAYER && !state.isMinor &&
+                state.adultContactEmail.isNotBlank() && !isValidEmail(state.adultContactEmail) -> {
+                isValid = false
+                "Ingresa un correo válido para el contacto adulto."
+            }
+            else -> null
+        }
 
         val passwordError =
             if (state.password.isBlank()) {
@@ -144,6 +219,7 @@ class RegisterViewModel(
                 lastNamesError = lastNamesError,
                 emailError = emailError,
                 birthDateError = birthDateError,
+                contactError = contactError,
                 passwordError = passwordError,
                 confirmPasswordError = confirmPasswordError,
             )
@@ -171,7 +247,15 @@ class RegisterViewModel(
                         role = role,
                         birthDate = state.birthDate,
                         birthDateMillis = state.birthDateMillis,
-                        isMinor = state.isMinor
+                        isMinor = role.requiresBirthDate && state.isMinor,
+                        guardianName = state.guardianName,
+                        guardianEmail = state.guardianEmail,
+                        guardianPhone = state.guardianPhone,
+                        guardianRelationship = state.guardianRelationship,
+                        adultContactName = state.adultContactName,
+                        adultContactEmail = state.adultContactEmail,
+                        adultContactPhone = state.adultContactPhone,
+                        adultContactRelationship = state.adultContactRelationship
                     )
                     _uiState.update {
                         it.copy(
@@ -199,6 +283,13 @@ class RegisterViewModel(
                         it.copy(
                             isRegistering = false,
                             registrationError = "Firebase no pudo completar el registro: ${error.message}"
+                        )
+                    }
+                } catch (error: IllegalArgumentException) {
+                    _uiState.update {
+                        it.copy(
+                            isRegistering = false,
+                            registrationError = error.message ?: "Revisa los datos de contacto."
                         )
                     }
                 } catch (error: IllegalStateException) {

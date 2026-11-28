@@ -198,13 +198,14 @@ fun drawerOptions(role: UserRole): List<DrawerMenuOption> {
                     option("convocations", "Convocatorias", "Confirma tu disponibilidad para los partidos.", Icons.Default.CalendarMonth),
                     option("monthly-fees", "Mis Mensualidades", "Consulta el estado de tus cuotas.", Icons.Default.CalendarMonth),
                     option("tryouts", "Tryouts abiertos", "Encuentra pruebas deportivas y postula a academias.", Icons.Default.SportsSoccer),
+                    option("family-links", "Apoderado(s)", "Gestiona tus apoderados o contacto adulto de emergencia.", Icons.Default.Person),
                 )
             UserRole.PARENT ->
                 listOf(
                     option("live-feed", "Marcador y Eventos en Vivo", "Sigue el partido de tu hijo en tiempo real.", Icons.Default.SportsSoccer),
                     option("statistics", "Estadísticas del jugador", "Consulta resultados y rendimiento acumulado.", Icons.Default.SportsSoccer),
                     option("announcements", "Anuncios oficiales", "Mantente al día con comunicados del club.", Icons.Default.Badge),
-                    option("player-profile", "Mis Hijos Vinculados", "Consulta fichas deportivas de tus hijos vinculados.", Icons.Default.Group),
+                    option("family-links", "Vínculo Deportivo", "Consulta familiares vinculados y gestiona solicitudes de vínculo.", Icons.Default.Group),
                     option("monthly-fees", "Autorizaciones y Cuotas", "Consulta mensualidades y autorizaciones vinculadas.", Icons.Default.Badge),
                     option("convocations", "Convocatorias", "Responde por los jugadores vinculados.", Icons.Default.CalendarMonth),
                 )

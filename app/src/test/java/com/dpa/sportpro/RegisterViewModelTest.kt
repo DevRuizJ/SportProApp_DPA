@@ -41,7 +41,15 @@ class RegisterViewModelTest {
             role: UserRole,
             birthDate: String,
             birthDateMillis: Long?,
-            isMinor: Boolean
+            isMinor: Boolean,
+            guardianName: String,
+            guardianEmail: String,
+            guardianPhone: String,
+            guardianRelationship: String,
+            adultContactName: String,
+            adultContactEmail: String,
+            adultContactPhone: String,
+            adultContactRelationship: String
         ) = Unit
     }
 
@@ -119,6 +127,10 @@ class RegisterViewModelTest {
     fun minorCalculationSetsIsMinorCorrectly() {
         val minorCalendar = Calendar.getInstance().apply { add(Calendar.YEAR, -14) }
         viewModel.onBirthDateSelected(minorCalendar.timeInMillis)
+        viewModel.onGuardianNameChanged("Ana Pérez")
+        viewModel.onGuardianEmailChanged("ana.perez@example.com")
+        viewModel.onGuardianPhoneChanged("+51 999 111 222")
+        viewModel.onGuardianRelationshipChanged("Madre")
         assertTrue(viewModel.uiState.value.isMinor)
 
         val adultCalendar = Calendar.getInstance().apply { add(Calendar.YEAR, -20) }

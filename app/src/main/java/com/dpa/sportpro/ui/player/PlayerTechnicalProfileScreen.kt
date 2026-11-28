@@ -50,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,9 +68,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dpa.sportpro.data.model.PlayerAttendanceRecord
+import com.dpa.sportpro.data.model.LinkedPlayer
 import com.dpa.sportpro.data.model.PlayerTechnicalProfile
 import com.dpa.sportpro.data.repository.AcademyRepository
 import com.dpa.sportpro.data.repository.AttendanceRepository
+import com.dpa.sportpro.data.repository.FamilyLinkRepository
 import com.dpa.sportpro.data.repository.FirestorePlayerService
 import com.dpa.sportpro.data.repository.PlayerTechnicalProfileRepository
 import com.dpa.sportpro.data.repository.SupabaseStorageRepositoryImpl
@@ -100,9 +103,18 @@ private val emergencyRelationshipOptions = listOf("Madre", "Padre", "Tutor", "Ot
 @Composable
 fun PlayerTechnicalProfileScreen(
     viewerRole: UserRole,
+    viewerId: String,
     viewerName: String,
     onBackClick: () -> Unit,
 ) {
+    if (viewerRole == UserRole.PARENT) {
+        ParentLinkedPlayersScreen(
+            viewerId = viewerId,
+            onBackClick = onBackClick
+        )
+        return
+    }
+
     val context = LocalContext.current
     val academyRepository = remember(context) { AcademyRepository(context.applicationContext) }
     val profileRepository = remember(context) { PlayerTechnicalProfileRepository(context.applicationContext) }
@@ -167,6 +179,125 @@ fun PlayerTechnicalProfileScreen(
                 },
                 onBackToRoster = { selectedPlayerProfile = null }
             )
+        }
+    }
+}
+
+@Composable
+private fun ParentLinkedPlayersScreen(
+    viewerId: String,
+    onBackClick: () -> Unit,
+) {
+    val repository = remember { FamilyLinkRepository() }
+    var linkedPlayers by remember(viewerId) { mutableStateOf<List<LinkedPlayer>>(emptyList()) }
+    var isLoading by remember(viewerId) { mutableStateOf(true) }
+    var errorMessage by remember(viewerId) { mutableStateOf<String?>(null) }
+
+    DisposableEffect(repository, viewerId) {
+        if (viewerId.isBlank()) {
+            isLoading = false
+            errorMessage = "No se pudo identificar la cuenta de apoderado."
+            onDispose { }
+        } else {
+            val registration = repository.listenToLinkedPlayers(
+                guardianId = viewerId,
+                onChange = {
+                    linkedPlayers = it
+                    isLoading = false
+                    errorMessage = null
+                },
+                onError = {
+                    errorMessage = it
+                    isLoading = false
+                }
+            )
+            onDispose { registration.remove() }
+        }
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 20.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBackClick, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Volver",
+                        tint = TextWhite
+                    )
+                }
+                Text(
+                    text = "Familiares en el Club",
+                    color = TextWhite,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Esta lista muestra los familiares vinculados a tu cuenta en Firebase.",
+                color = TextMuted,
+                fontSize = 13.sp
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            when {
+                errorMessage != null -> Text(
+                    text = errorMessage.orEmpty(),
+                    color = ErrorRed,
+                    fontSize = 13.sp
+                )
+                isLoading -> Text("Cargando familiares vinculados...", color = TextMuted)
+                linkedPlayers.isEmpty() -> Text(
+                    "No hay familiares vinculados a esta cuenta en Firebase.",
+                    color = TextMuted
+                )
+                else -> linkedPlayers.forEach { player ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = CardBackground)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp)
+                        ) {
+                            Text(
+                                text = player.name.ifBlank { "Jugador" },
+                                color = TextWhite,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (player.email.isNotBlank()) {
+                                Text(player.email, color = TextMuted, fontSize = 13.sp)
+                            }
+                            if (player.relationship.isNotBlank()) {
+                                Text(
+                                    "Parentesco: ${player.relationship}",
+                                    color = TextMuted,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            if (player.contactPhone.isNotBlank()) {
+                                Text(
+                                    "Teléfono de contacto: ${player.contactPhone}",
+                                    color = TextMuted,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

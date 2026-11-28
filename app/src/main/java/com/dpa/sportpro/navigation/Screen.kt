@@ -7,9 +7,15 @@ sealed class Screen(val route: String) {
 
     data object Academies : Screen("academies")
 
-    data object PlayerProfile : Screen("player-profile/{viewerRole}/{viewerName}") {
-        fun createRoute(viewerRole: String, viewerName: String): String =
-            "player-profile/$viewerRole/${android.net.Uri.encode(viewerName)}"
+    data object PlayerProfile : Screen("player-profile/{viewerRole}/{viewerId}/{viewerName}") {
+        fun createRoute(viewerRole: String, viewerId: String, viewerName: String): String =
+            "player-profile/$viewerRole/${android.net.Uri.encode(viewerId)}/" +
+                android.net.Uri.encode(viewerName)
+    }
+
+    data object FamilyLinks : Screen("family-links/{viewerRole}/{viewerId}") {
+        fun createRoute(viewerRole: String, viewerId: String): String =
+            "family-links/$viewerRole/${android.net.Uri.encode(viewerId)}"
     }
 
     data object TrainingPlanner : Screen("training-planner/{viewerRole}/{viewerName}") {

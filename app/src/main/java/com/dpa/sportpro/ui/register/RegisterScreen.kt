@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dpa.sportpro.model.UserRole
 import com.dpa.sportpro.ui.components.RoleChip
+import com.dpa.sportpro.ui.components.FamilyRelationshipDropdown
 import com.dpa.sportpro.ui.components.SportProInputField
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
@@ -228,6 +229,111 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
                             modifier = Modifier.padding(top = 4.dp, start = 4.dp),
                         )
                     }
+                }
+            }
+
+            if (uiState.selectedRole == UserRole.PLAYER && uiState.birthDate.isNotBlank()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = if (uiState.isMinor) "Datos del apoderado" else "Contacto adulto de emergencia",
+                    color = NeonGreen,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (uiState.isMinor) {
+                        "El apoderado debe tener una cuenta de Padre de Familia con este correo para aceptar la vinculación. " +
+                            "Podrás agregar más apoderados después del registro."
+                    } else {
+                        "Indica una persona adulta con quien la academia pueda comunicarse en caso de emergencia."
+                    },
+                    color = TextMuted,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    modifier = Modifier.padding(top = 5.dp, bottom = 10.dp)
+                )
+
+                if (uiState.isMinor) {
+                    SportProInputField(
+                        label = "Nombres y apellidos del apoderado",
+                        value = uiState.guardianName,
+                        onValueChange = viewModel::onGuardianNameChanged,
+                        placeholder = "Ej. Ana Pérez",
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SportProInputField(
+                        label = "Correo de la cuenta del apoderado",
+                        value = uiState.guardianEmail,
+                        onValueChange = viewModel::onGuardianEmailChanged,
+                        placeholder = "apoderado@correo.com",
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Next
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SportProInputField(
+                        label = "Teléfono del apoderado",
+                        value = uiState.guardianPhone,
+                        onValueChange = viewModel::onGuardianPhoneChanged,
+                        placeholder = "+51 999 999 999",
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Next
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    FamilyRelationshipDropdown(
+                        value = uiState.guardianRelationship,
+                        onValueChange = viewModel::onGuardianRelationshipChanged,
+                        label = "Parentesco del apoderado contigo"
+                    )
+                } else {
+                    SportProInputField(
+                        label = "Nombre del contacto adulto",
+                        value = uiState.adultContactName,
+                        onValueChange = viewModel::onAdultContactNameChanged,
+                        placeholder = "Ej. Ana Pérez",
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SportProInputField(
+                        label = "Teléfono del contacto adulto",
+                        value = uiState.adultContactPhone,
+                        onValueChange = viewModel::onAdultContactPhoneChanged,
+                        placeholder = "+51 999 999 999",
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Next
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SportProInputField(
+                        label = "Correo del contacto (opcional)",
+                        value = uiState.adultContactEmail,
+                        onValueChange = viewModel::onAdultContactEmailChanged,
+                        placeholder = "contacto@correo.com",
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Next
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SportProInputField(
+                        label = "Parentesco o relación",
+                        value = uiState.adultContactRelationship,
+                        onValueChange = viewModel::onAdultContactRelationshipChanged,
+                        placeholder = "Madre, padre, pareja o tutor"
+                    )
+                }
+                uiState.contactError?.let { error ->
+                    Text(
+                        text = error,
+                        color = ErrorRed,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
                 }
             }
 
