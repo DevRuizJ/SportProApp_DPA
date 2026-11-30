@@ -37,6 +37,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,7 @@ import com.dpa.sportpro.ui.theme.NeonGreen
 import com.dpa.sportpro.ui.theme.TextMuted
 import com.dpa.sportpro.ui.theme.TextPlaceholder
 import com.dpa.sportpro.ui.theme.TextWhite
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -70,6 +72,9 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
         AcademyRepository.getInstance(context.applicationContext)
     }
     val academies by academyRepository.academiesState.collectAsState()
+    val academyLoadError by academyRepository.loadError.collectAsState()
+    val isLoadingAcademies by academyRepository.isLoading.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
     var showDatePicker by remember { mutableStateOf(false) }
     var isPasswordVisible by remember { mutableStateOf(false) }
     var isConfirmPasswordVisible by remember { mutableStateOf(false) }
@@ -176,14 +181,30 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
                 AcademySelector(
                     academies = academies,
                     selectedAcademyId = uiState.selectedAcademyId,
-                    errorMessage = uiState.academyError,
+                    errorMessage = uiState.academyError ?: academyLoadError,
                     onAcademySelected = {
                         viewModel.onAcademySelected(it.id, it.name)
                     }
                 )
-                if (academies.isEmpty()) {
+                if (isLoadingAcademies && academies.isEmpty()) {
                     Text(
-                        text = "Aún no hay clubes disponibles. El administrador debe registrarlos en Configuración de Equipos.",
+                        text = "Cargando clubes registrados...",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 5.dp, start = 4.dp)
+                    )
+                } else if (academies.isEmpty() && academyLoadError != null) {
+                    TextButton(
+                        onClick = {
+                            coroutineScope.launch { academyRepository.refreshFromServer() }
+                        },
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        Text("Reintentar carga de clubes", color = NeonGreen)
+                    }
+                } else if (academies.isEmpty()) {
+                    Text(
+                        text = "No hay clubes registrados en Firebase. El administrador debe agregarlos en Configuración de Equipos.",
                         color = TextMuted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 5.dp, start = 4.dp)
@@ -271,7 +292,7 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
                 )
                 Text(
                     text = if (uiState.isMinor) {
-                        "El apoderado debe tener una cuenta de Padre de Familia con este correo para aceptar la vinculación. " +
+                        "El apoderado debe tener una cuenta de Apoderado con este correo para aceptar la vinculación. " +
                             "Podrás agregar más apoderados después del registro."
                     } else {
                         "Indica una persona adulta con quien la academia pueda comunicarse en caso de emergencia."

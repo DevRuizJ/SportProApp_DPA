@@ -24,7 +24,7 @@ import com.dpa.sportpro.ui.theme.TextMuted
 import com.dpa.sportpro.ui.theme.TextWhite
 
 val familyRelationshipOptions =
-    listOf("Tío(a)", "Padre", "Madre", "Abuelo(a)", "Padrino/Madrina", "Otro")
+    listOf("Tío(a)", "Padre", "Madre", "Abuelo(a)", "Padrino/Madrina", "Otros")
 
 @Composable
 fun FamilyRelationshipDropdown(
@@ -33,15 +33,19 @@ fun FamilyRelationshipDropdown(
     label: String = "Parentesco",
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = true }
+    ) {
         OutlinedTextField(
             value = value,
             onValueChange = {},
             label = { Text(label, color = TextMuted) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { expanded = true },
+            placeholder = { Text("Selecciona el parentesco", color = TextMuted) },
+            modifier = Modifier.fillMaxWidth(),
             readOnly = true,
+            enabled = false,
             singleLine = true,
             trailingIcon = {
                 Icon(
@@ -53,10 +57,16 @@ fun FamilyRelationshipDropdown(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = TextWhite,
                 unfocusedTextColor = TextWhite,
+                disabledTextColor = TextWhite,
                 focusedBorderColor = NeonGreen,
                 unfocusedBorderColor = InputBorder,
+                disabledBorderColor = InputBorder,
                 focusedContainerColor = CardBackground,
-                unfocusedContainerColor = CardBackground
+                unfocusedContainerColor = CardBackground,
+                disabledContainerColor = CardBackground,
+                disabledLabelColor = TextMuted,
+                disabledPlaceholderColor = TextMuted,
+                disabledTrailingIconColor = TextMuted
             )
         )
         DropdownMenu(

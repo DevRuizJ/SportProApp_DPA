@@ -8,29 +8,58 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.CancellationException
+import com.google.firebase.firestore.FirebaseFirestoreException
 
 class AcademyRepository(context: Context? = null) {
 
     private val _academiesState = MutableStateFlow<List<Academy>>(emptyList())
     private val _loadError = MutableStateFlow<String?>(null)
+    private val _isLoading = MutableStateFlow(true)
     private val firestoreService = FirestoreAcademyService()
 
     private val academyListenerRegistration = firestoreService.listenToAcademies(
         onChange = {
             _academiesState.value = it
             _loadError.value = null
+            _isLoading.value = false
         },
-        onError = { _loadError.value = it }
+        onError = {
+            _loadError.value = it
+            _isLoading.value = false
+        }
     )
 
     val academiesState: StateFlow<List<Academy>> = _academiesState.asStateFlow()
     val loadError: StateFlow<String?> = _loadError.asStateFlow()
+    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     val academies: List<Academy>
         get() = _academiesState.value
 
     fun replaceAll(academies: List<Academy>) {
         _academiesState.value = academies
+    }
+
+    suspend fun refreshFromServer() {
+        _isLoading.value = true
+        _loadError.value = null
+        try {
+            _academiesState.value = firestoreService.fetchAcademiesFromServer()
+            _isLoading.value = false
+        } catch (error: CancellationException) {
+            _isLoading.value = false
+            throw error
+        } catch (error: FirebaseFirestoreException) {
+            _isLoading.value = false
+            _loadError.value =
+                "No se pudieron consultar los clubes de Firebase: ${error.message}"
+        } catch (error: IllegalStateException) {
+            _isLoading.value = false
+            _loadError.value =
+                "Firebase no está inicializado: ${error.message}"
+        }
     }
 
     fun addAcademy(

@@ -3,7 +3,7 @@ package com.dpa.sportpro.model
 enum class UserRole(val code: String, val displayName: String, val requiresBirthDate: Boolean) {
     COACH("DT", "Entrenador", false),
     PLAYER("JUG", "Jugador", true),
-    PARENT("PAD", "Padre de Familia", true),
+    PARENT("PAD", "Apoderado", true),
     ADMIN("ADM", "Administrador", false);
 
     companion object {

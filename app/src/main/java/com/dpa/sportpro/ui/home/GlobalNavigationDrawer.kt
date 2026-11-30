@@ -85,7 +85,7 @@ fun GlobalNavigationDrawer(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            "${userProfile.role.displayName} (${userProfile.role.code})",
+                            userProfile.role.displayName,
                             color = NeonGreen,
                             fontSize = 12.sp,
                         )
@@ -202,12 +202,12 @@ fun drawerOptions(role: UserRole): List<DrawerMenuOption> {
                 )
             UserRole.PARENT ->
                 listOf(
-                    option("live-feed", "Marcador y Eventos en Vivo", "Sigue el partido de tu hijo en tiempo real.", Icons.Default.SportsSoccer),
+                    option("live-feed", "Marcador y Eventos en Vivo", "Sigue el partido de tu familiar en tiempo real.", Icons.Default.SportsSoccer),
                     option("statistics", "Estadísticas del jugador", "Consulta resultados y rendimiento acumulado.", Icons.Default.SportsSoccer),
                     option("announcements", "Anuncios oficiales", "Mantente al día con comunicados del club.", Icons.Default.Badge),
                     option("family-links", "Vínculo Deportivo", "Consulta familiares vinculados y gestiona solicitudes de vínculo.", Icons.Default.Group),
                     option("monthly-fees", "Autorizaciones y Cuotas", "Consulta mensualidades y autorizaciones vinculadas.", Icons.Default.Badge),
-                    option("convocations", "Convocatorias", "Responde por los jugadores vinculados.", Icons.Default.CalendarMonth),
+                    option("convocations", "Convocatorias", "Responde por los jugadores vinculados como apoderado.", Icons.Default.CalendarMonth),
                 )
             UserRole.ADMIN ->
                 listOf(

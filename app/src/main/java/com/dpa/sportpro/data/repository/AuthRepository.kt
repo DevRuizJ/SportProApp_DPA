@@ -130,7 +130,8 @@ class AuthRepositoryImpl : AuthRepository {
         return when {
             lower.contains("dt") || lower.contains("entrenador") -> UserRole.COACH
             lower.contains("jug") || lower.contains("jugador") -> UserRole.PLAYER
-            lower.contains("pad") || lower.contains("padre") -> UserRole.PARENT
+            lower.contains("pad") || lower.contains("padre") || lower.contains("apoderado") ->
+                UserRole.PARENT
             lower.contains("admin") || lower.contains("adm") -> UserRole.ADMIN
             else -> UserRole.PLAYER
         }

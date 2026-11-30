@@ -34,7 +34,11 @@ fun AcademySelector(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val selectedName = academies.firstOrNull { it.id == selectedAcademyId }?.name.orEmpty()
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = academies.isNotEmpty()) { expanded = true }
+    ) {
         OutlinedTextField(
             value = selectedName,
             onValueChange = {},
@@ -46,10 +50,9 @@ fun AcademySelector(
                     color = TextMuted
                 )
             },
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = academies.isNotEmpty()) { expanded = true },
+            modifier = Modifier.fillMaxWidth(),
             readOnly = true,
+            enabled = false,
             singleLine = true,
             isError = errorMessage != null,
             supportingText = errorMessage?.let { message ->
@@ -65,10 +68,16 @@ fun AcademySelector(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = TextWhite,
                 unfocusedTextColor = TextWhite,
+                disabledTextColor = TextWhite,
                 focusedBorderColor = NeonGreen,
                 unfocusedBorderColor = InputBorder,
+                disabledBorderColor = errorMessage?.let { ErrorRed } ?: InputBorder,
                 focusedContainerColor = CardBackground,
-                unfocusedContainerColor = CardBackground
+                unfocusedContainerColor = CardBackground,
+                disabledContainerColor = CardBackground,
+                disabledLabelColor = TextMuted,
+                disabledPlaceholderColor = TextMuted,
+                disabledTrailingIconColor = TextMuted
             )
         )
         DropdownMenu(

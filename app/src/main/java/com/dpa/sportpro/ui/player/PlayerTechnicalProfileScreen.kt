@@ -87,6 +87,7 @@ import com.dpa.sportpro.ui.theme.InputBorder
 import com.dpa.sportpro.ui.theme.NeonGreen
 import com.dpa.sportpro.ui.theme.TextMuted
 import com.dpa.sportpro.ui.theme.TextWhite
+import coil.compose.AsyncImage
 import java.io.File
 import java.io.IOException
 import java.text.ParseException
@@ -117,6 +118,13 @@ fun PlayerTechnicalProfileScreen(
     }
     if (viewerRole == UserRole.ADMIN) {
         AdminPlayerRosterScreen(onBackClick = onBackClick)
+        return
+    }
+    if (viewerRole == UserRole.PLAYER) {
+        PlayerOwnTechnicalProfileScreen(
+            playerId = viewerId,
+            onBackClick = onBackClick
+        )
         return
     }
 
@@ -191,13 +199,176 @@ fun PlayerTechnicalProfileScreen(
 }
 
 @Composable
+private fun PlayerOwnTechnicalProfileScreen(
+    playerId: String,
+    onBackClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val playerService = remember { FirestorePlayerService() }
+    val storageRepository = remember { SupabaseStorageRepositoryImpl() }
+    var player by remember(playerId) { mutableStateOf<RegisteredPlayer?>(null) }
+    var isLoading by remember(playerId) { mutableStateOf(true) }
+    var errorMessage by remember(playerId) { mutableStateOf<String?>(null) }
+
+    DisposableEffect(playerService, playerId) {
+        if (playerId.isBlank()) {
+            isLoading = false
+            errorMessage = "No se pudo identificar la cuenta del jugador."
+            onDispose { }
+        } else {
+            val registration = playerService.listenToRegisteredPlayer(
+                playerId = playerId,
+                onChange = {
+                    player = it
+                    isLoading = false
+                    errorMessage = null
+                },
+                onError = {
+                    errorMessage = it
+                    isLoading = false
+                }
+            )
+            onDispose { registration.remove() }
+        }
+    }
+
+    val registeredPlayer = player
+    val profile = registeredPlayer?.toTechnicalProfile()
+    when {
+        profile != null -> SinglePlayerDetailView(
+            profile = profile,
+            playerAttendance = emptyList(),
+            canViewPrivateData = true,
+            canManageProfile = true,
+            onSaveProfile = { updatedProfile ->
+                val photoUri = Uri.parse(updatedProfile.profilePhotoUri)
+                val profileWithStoredPhoto =
+                    if (photoUri.scheme == "content" || photoUri.scheme == "file") {
+                        val imageUrl = storageRepository.uploadImage(
+                            context = context,
+                            imageUri = photoUri,
+                            fileName = "player_${updatedProfile.id}_${System.currentTimeMillis()}.jpg"
+                        ) ?: throw IOException("No se pudo leer la foto seleccionada.")
+                        updatedProfile.copy(profilePhotoUri = imageUrl)
+                    } else {
+                        updatedProfile
+                    }
+                playerService.savePlayerProfile(
+                    profile = profileWithStoredPhoto,
+                    syncAccount = true
+                )
+            },
+            onBackToRoster = onBackClick
+        )
+        isLoading -> Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = DarkBackground
+        ) {
+            Text(
+                "Cargando tu ficha técnica...",
+                color = TextMuted,
+                modifier = Modifier.padding(24.dp)
+            )
+        }
+        else -> Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = DarkBackground
+        ) {
+            Column(Modifier.padding(24.dp)) {
+                Text(
+                    errorMessage ?: "No se pudo cargar tu ficha técnica.",
+                    color = ErrorRed
+                )
+                TextButton(onClick = onBackClick) {
+                    Text("Volver", color = NeonGreen)
+                }
+            }
+        }
+    }
+}
+
+private fun RegisteredPlayer.toTechnicalProfile(): PlayerTechnicalProfile {
+    val stored = technicalProfile
+    return if (stored != null) {
+        stored.copy(
+            fullName = stored.fullName.ifBlank { fullName },
+            dateOfBirth = stored.dateOfBirth.ifBlank { dateOfBirthIso },
+            contactPhone = stored.contactPhone.ifBlank { contactPhone },
+            emergencyContactName = stored.emergencyContactName.ifBlank { emergencyContactName },
+            emergencyRelationship = stored.emergencyRelationship.ifBlank { emergencyRelationship },
+            emergencyPhone = stored.emergencyPhone.ifBlank { emergencyPhone },
+            email = email,
+            academyName = academyName
+        )
+    } else {
+        PlayerTechnicalProfile(
+            id = id,
+            fullName = fullName,
+            category = "Sin categoría",
+            dateOfBirth = dateOfBirthIso,
+            primaryPosition = "Sin registrar",
+            secondaryPosition = "Sin registrar",
+            dominantFoot = "Sin registrar",
+            heightMeters = 0.0,
+            weightKilograms = 0.0,
+            profilePhotoUri = "",
+            contactPhone = contactPhone,
+            emergencyContactName = emergencyContactName,
+            emergencyRelationship = emergencyRelationship,
+            emergencyPhone = emergencyPhone,
+            physicalHistory = emptyList(),
+            email = email,
+            academyName = academyName
+        )
+    }
+}
+
+@Composable
 private fun AdminPlayerRosterScreen(
     onBackClick: () -> Unit,
 ) {
+    val context = LocalContext.current
     val playerService = remember { FirestorePlayerService() }
+    val storageRepository = remember { SupabaseStorageRepositoryImpl() }
     var players by remember { mutableStateOf<List<RegisteredPlayer>>(emptyList()) }
+    var selectedPlayerId by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val selectedPlayer = players.firstOrNull { it.id == selectedPlayerId }
+
+    if (selectedPlayer != null) {
+        val profile = selectedPlayer.toTechnicalProfile()
+        SinglePlayerDetailView(
+            profile = profile,
+            playerAttendance = emptyList(),
+            canViewPrivateData = true,
+            canManageProfile = true,
+            onSaveProfile = { updatedProfile ->
+                val photoUri = Uri.parse(updatedProfile.profilePhotoUri)
+                val profileWithStoredPhoto =
+                    if (photoUri.scheme == "content" || photoUri.scheme == "file") {
+                        val imageUrl = storageRepository.uploadImage(
+                            context = context,
+                            imageUri = photoUri,
+                            fileName = "player_${updatedProfile.id}_${System.currentTimeMillis()}.jpg"
+                        ) ?: throw IOException("No se pudo leer la foto seleccionada.")
+                        updatedProfile.copy(profilePhotoUri = imageUrl)
+                    } else {
+                        updatedProfile
+                    }
+                playerService.savePlayerProfile(profileWithStoredPhoto)
+                players = players.map { player ->
+                    if (player.id == selectedPlayer.id) {
+                        player.copy(technicalProfile = profileWithStoredPhoto)
+                    } else {
+                        player
+                    }
+                }
+            },
+            onBackToRoster = { selectedPlayerId = null }
+        )
+        return
+    }
 
     DisposableEffect(playerService) {
         val registration = playerService.listenToRegisteredPlayers(
@@ -280,7 +451,8 @@ private fun AdminPlayerRosterScreen(
                                         shape = RoundedCornerShape(14.dp),
                                         colors = CardDefaults.cardColors(
                                             containerColor = CardBackground
-                                        )
+                                        ),
+                                        onClick = { selectedPlayerId = player.id }
                                     ) {
                                         Column(
                                             modifier = Modifier
@@ -288,7 +460,8 @@ private fun AdminPlayerRosterScreen(
                                                 .padding(14.dp)
                                         ) {
                                             Text(
-                                                player.fullName.ifBlank { "Jugador" },
+                                                (player.technicalProfile?.fullName
+                                                    ?: player.fullName).ifBlank { "Jugador" },
                                                 color = TextWhite,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -306,6 +479,12 @@ private fun AdminPlayerRosterScreen(
                                                     fontSize = 13.sp
                                                 )
                                             }
+                                            Text(
+                                                "Toca para ver la ficha técnica",
+                                                color = NeonGreen,
+                                                fontSize = 12.sp,
+                                                modifier = Modifier.padding(top = 6.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -803,6 +982,12 @@ private fun SinglePlayerDetailView(
                 PhysicalSummary(profile)
                 InformationCard(title = "Datos Personales") {
                     InformationRow("Fecha de Nacimiento", formatBirthDate(profile.dateOfBirth))
+                    if (profile.email.isNotBlank()) {
+                        InformationRow("Correo", profile.email)
+                    }
+                    if (profile.academyName.isNotBlank()) {
+                        InformationRow("Club", profile.academyName)
+                    }
                     InformationRow("Posición Secundaria", profile.secondaryPosition)
                     InformationRow("Pierna Hábil", profile.dominantFoot)
                 }
@@ -1195,6 +1380,8 @@ private fun ActionButton(
 @Composable
 private fun ProfileAvatar(photoUri: String, size: Int) {
     val bitmap = loadProfileBitmap(photoUri)
+    val photoScheme = Uri.parse(photoUri).scheme
+    val isRemoteImage = photoScheme == "https" || photoScheme == "http"
     Box(
         modifier =
             Modifier.size(size.dp)
@@ -1202,7 +1389,14 @@ private fun ProfileAvatar(photoUri: String, size: Int) {
                 .border(1.5.dp, NeonGreen, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (bitmap != null) {
+        if (isRemoteImage) {
+            AsyncImage(
+                model = photoUri,
+                contentDescription = "Foto de perfil del jugador",
+                modifier = Modifier.size(size.dp).clip(CircleShape),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            )
+        } else if (bitmap != null) {
             Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = "Foto de perfil del jugador",

@@ -223,7 +223,7 @@ private fun MinorGuardianSection(
     var relationship by remember(info.guardianRelationship) { mutableStateOf(info.guardianRelationship) }
     if (info.guardians.isEmpty() && info.pendingGuardianEmails.isEmpty()) {
         FamilyInfoCard(
-            "Registra un apoderado. Cada apoderado debe aceptar la solicitud desde su cuenta Padre de Familia."
+            "Registra un apoderado. Cada apoderado debe aceptar la solicitud desde su cuenta SportPro."
         )
     }
     info.guardians.forEach { guardian ->

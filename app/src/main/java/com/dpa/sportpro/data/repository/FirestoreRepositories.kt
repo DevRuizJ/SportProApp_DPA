@@ -8,7 +8,12 @@ import com.dpa.sportpro.data.model.PlayerTechnicalProfile
 import com.dpa.sportpro.data.model.RegisteredPlayer
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.DocumentSnapshot
 import kotlinx.coroutines.tasks.await
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class FirestoreAcademyService(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
@@ -44,72 +49,204 @@ class FirestoreAcademyService(
                 if (error != null) {
                     onError("No se pudieron cargar las academias desde Firebase: ${error.message}")
                 } else if (snapshot != null) {
-                    onChange(snapshot.documents.mapNotNull { document ->
-                        val name = document.getString("name") ?: return@mapNotNull null
-                        val categories = (document.get("categories") as? List<*>)
-                            .orEmpty()
-                            .mapNotNull { item ->
-                                val data = item as? Map<*, *> ?: return@mapNotNull null
-                                val categoryName = data["name"] as? String
-                                    ?: return@mapNotNull null
-                                AcademyCategory(
-                                    id = data["id"] as? String ?: "",
-                                    name = categoryName,
-                                    coachId = (data["coachId"] as? String)
-                                        ?.takeIf(String::isNotBlank),
-                                    coachName = data["coachName"] as? String ?: ""
-                                )
-                            }
-                        Academy(
-                            id = document.id,
-                            name = name,
-                            shieldUrl = document.getString("shieldUrl")
-                                ?: document.getString("crestUri").orEmpty(),
-                            crestUri = document.getString("crestUri")
-                                ?: document.getString("shieldUrl").orEmpty(),
-                            venue = document.getString("venue")
-                                ?: document.getString("mainVenue").orEmpty(),
-                            mainVenue = document.getString("mainVenue")
-                                ?: document.getString("venue").orEmpty(),
-                            description = document.getString("description").orEmpty(),
-                            categories = categories
-                        )
-                    })
+                    onChange(snapshot.documents.mapNotNull(::toAcademy))
                 }
             }
+
+    suspend fun fetchAcademiesFromServer(): List<Academy> =
+        firestore.collection("academies")
+            .get(Source.SERVER)
+            .await()
+            .documents
+            .mapNotNull(::toAcademy)
+
+    private fun toAcademy(
+        document: com.google.firebase.firestore.DocumentSnapshot
+    ): Academy? {
+        val name = document.getString("name") ?: return null
+        val categories = (document.get("categories") as? List<*>)
+            .orEmpty()
+            .mapNotNull { item ->
+                val data = item as? Map<*, *> ?: return@mapNotNull null
+                val categoryName = data["name"] as? String ?: return@mapNotNull null
+                AcademyCategory(
+                    id = data["id"] as? String ?: "",
+                    name = categoryName,
+                    coachId = (data["coachId"] as? String)?.takeIf(String::isNotBlank),
+                    coachName = data["coachName"] as? String ?: ""
+                )
+            }
+        return Academy(
+            id = document.id,
+            name = name,
+            shieldUrl = document.getString("shieldUrl")
+                ?: document.getString("crestUri").orEmpty(),
+            crestUri = document.getString("crestUri")
+                ?: document.getString("shieldUrl").orEmpty(),
+            venue = document.getString("venue")
+                ?: document.getString("mainVenue").orEmpty(),
+            mainVenue = document.getString("mainVenue")
+                ?: document.getString("venue").orEmpty(),
+            description = document.getString("description").orEmpty(),
+            categories = categories
+        )
+    }
 }
 
 class FirestorePlayerService(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
+    fun listenToRegisteredPlayer(
+        playerId: String,
+        onChange: (RegisteredPlayer) -> Unit,
+        onError: (String) -> Unit
+    ): ListenerRegistration {
+        var registeredPlayer: RegisteredPlayer? = null
+        var technicalProfile: PlayerTechnicalProfile? = null
+
+        fun publish() {
+            registeredPlayer?.let { player ->
+                onChange(player.copy(technicalProfile = technicalProfile))
+            }
+        }
+
+        val userRegistration = firestore.collection("users")
+            .document(playerId)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onError("No se pudo cargar tu perfil desde Firebase: ${error.message}")
+                } else if (snapshot != null && snapshot.exists()) {
+                    registeredPlayer = toRegisteredPlayer(snapshot)
+                    publish()
+                } else if (snapshot != null) {
+                    onError("No se encontró el perfil de jugador en Firebase.")
+                }
+            }
+        val profileRegistration = firestore.collection("player_profiles")
+            .document(playerId)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onError("No se pudo cargar tu ficha técnica: ${error.message}")
+                } else if (snapshot != null) {
+                    technicalProfile = if (snapshot.exists()) toTechnicalProfile(snapshot) else null
+                    publish()
+                }
+            }
+        return object : ListenerRegistration {
+            override fun remove() {
+                userRegistration.remove()
+                profileRegistration.remove()
+            }
+        }
+    }
+
     fun listenToRegisteredPlayers(
         onChange: (List<RegisteredPlayer>) -> Unit,
         onError: (String) -> Unit
-    ): ListenerRegistration =
-        firestore.collection("users")
+    ): ListenerRegistration {
+        var registeredPlayers = emptyList<RegisteredPlayer>()
+        var technicalProfiles = emptyMap<String, PlayerTechnicalProfile>()
+
+        fun publishPlayers() {
+            onChange(registeredPlayers.map { player ->
+                player.copy(technicalProfile = technicalProfiles[player.id])
+            })
+        }
+
+        val usersRegistration = firestore.collection("users")
             .whereEqualTo("role", "JUG")
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     onError("No se pudieron cargar los jugadores desde Firebase: ${error.message}")
                 } else if (snapshot != null) {
-                    onChange(snapshot.documents.map { document ->
-                        val firstName = document.getString("names").orEmpty()
-                        val lastName = document.getString("lastNames").orEmpty()
-                        RegisteredPlayer(
-                            id = document.id,
-                            fullName = "$firstName $lastName".trim().ifBlank {
-                                document.getString("fullName").orEmpty()
-                            },
-                            email = document.getString("email").orEmpty(),
-                            academyId = document.getString("academyId").orEmpty(),
-                            academyName = document.getString("academyName").orEmpty(),
-                            birthDate = document.getString("birthDate").orEmpty()
-                        )
-                    })
+                    registeredPlayers = snapshot.documents.map(::toRegisteredPlayer)
+                    publishPlayers()
                 }
             }
+        val profilesRegistration = firestore.collection("player_profiles")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onError("No se pudieron cargar las fichas técnicas: ${error.message}")
+                } else if (snapshot != null) {
+                    technicalProfiles = snapshot.documents.mapNotNull { document ->
+                        toTechnicalProfile(document)?.let { document.id to it }
+                    }.toMap()
+                    publishPlayers()
+                }
+            }
+        return object : ListenerRegistration {
+            override fun remove() {
+                usersRegistration.remove()
+                profilesRegistration.remove()
+            }
+        }
+    }
 
-    suspend fun savePlayerProfile(profile: PlayerTechnicalProfile) {
+    private fun toRegisteredPlayer(document: DocumentSnapshot): RegisteredPlayer {
+        val firstName = document.getString("names").orEmpty()
+        val lastName = document.getString("lastNames").orEmpty()
+        return RegisteredPlayer(
+            id = document.id,
+            fullName = "$firstName $lastName".trim().ifBlank {
+                document.getString("fullName").orEmpty()
+            },
+            email = document.getString("email").orEmpty(),
+            academyId = document.getString("academyId").orEmpty(),
+            academyName = document.getString("academyName").orEmpty(),
+            birthDate = document.getString("birthDate").orEmpty(),
+            contactPhone = document.getString("guardianPhone")
+                ?: document.getString("adultContactPhone").orEmpty(),
+            emergencyContactName = document.getString("guardianName")
+                ?: document.getString("adultContactName").orEmpty(),
+            emergencyRelationship = document.getString("guardianRelationship")
+                ?: document.getString("adultContactRelationship").orEmpty(),
+            emergencyPhone = document.getString("guardianPhone")
+                ?: document.getString("adultContactPhone").orEmpty(),
+            dateOfBirthIso = document.getLong("birthDateMillis")?.let { millis ->
+                SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+            }.orEmpty()
+        )
+    }
+
+    private fun toTechnicalProfile(document: DocumentSnapshot): PlayerTechnicalProfile? {
+        val name = document.getString("fullName") ?: return null
+        val physicalHistory = (document.get("physicalHistory") as? List<*>)
+            .orEmpty()
+            .mapNotNull { item ->
+                val data = item as? Map<*, *> ?: return@mapNotNull null
+                val height = (data["heightMeters"] as? Number)?.toDouble()
+                    ?: return@mapNotNull null
+                val weight = (data["weightKilograms"] as? Number)?.toDouble()
+                    ?: return@mapNotNull null
+                val recordedAt = (data["recordedAt"] as? Number)?.toLong()
+                    ?: return@mapNotNull null
+                com.dpa.sportpro.data.model.PhysicalMeasurement(height, weight, recordedAt)
+            }
+        return PlayerTechnicalProfile(
+            id = document.id,
+            fullName = name,
+            category = document.getString("category").orEmpty(),
+            dateOfBirth = document.getString("dateOfBirth").orEmpty(),
+            primaryPosition = document.getString("primaryPosition").orEmpty(),
+            secondaryPosition = document.getString("secondaryPosition").orEmpty(),
+            dominantFoot = document.getString("dominantFoot").orEmpty(),
+            heightMeters = document.getDouble("heightMeters") ?: 0.0,
+            weightKilograms = document.getDouble("weightKilograms") ?: 0.0,
+            profilePhotoUri = document.getString("profilePhotoUri").orEmpty(),
+            contactPhone = document.getString("contactPhone").orEmpty(),
+            emergencyContactName = document.getString("emergencyContactName").orEmpty(),
+            emergencyRelationship = document.getString("emergencyRelationship").orEmpty(),
+            emergencyPhone = document.getString("emergencyPhone").orEmpty(),
+            physicalHistory = physicalHistory,
+            email = document.getString("email").orEmpty(),
+            academyName = document.getString("academyName").orEmpty()
+        )
+    }
+
+    suspend fun savePlayerProfile(
+        profile: PlayerTechnicalProfile,
+        syncAccount: Boolean = false
+    ) {
         val playerData = mapOf(
             "id" to profile.id,
             "fullName" to profile.fullName,
@@ -125,6 +262,8 @@ class FirestorePlayerService(
             "emergencyContactName" to profile.emergencyContactName,
             "emergencyRelationship" to profile.emergencyRelationship,
             "emergencyPhone" to profile.emergencyPhone,
+            "email" to profile.email,
+            "academyName" to profile.academyName,
             "physicalHistory" to profile.physicalHistory.map {
                 mapOf(
                     "heightMeters" to it.heightMeters,
@@ -133,7 +272,20 @@ class FirestorePlayerService(
                 )
             }
         )
-        firestore.collection("player_profiles").document(profile.id).set(playerData).await()
+        val batch = firestore.batch()
+        batch.set(firestore.collection("player_profiles").document(profile.id), playerData)
+        if (syncAccount) {
+            val nameParts = profile.fullName.trim().split(Regex("\\s+"), limit = 2)
+            batch.update(
+                firestore.collection("users").document(profile.id),
+                mapOf(
+                    "names" to nameParts.firstOrNull().orEmpty(),
+                    "lastNames" to nameParts.getOrElse(1) { "" },
+                    "birthDateTechnical" to profile.dateOfBirth
+                )
+            )
+        }
+        batch.commit().await()
     }
 }
 

@@ -258,7 +258,7 @@ class FamilyLinkRepository(
             val signedInEmail = auth.currentUser?.email?.trim()?.lowercase(Locale.ROOT)
             val requestEmail = request.getString("guardianEmail")?.lowercase(Locale.ROOT)
             check(parent.getString("role") == PARENT_ROLE) {
-                "Solo una cuenta de Padre de Familia puede aceptar el vínculo."
+                "Solo una cuenta registrada como apoderado puede aceptar el vínculo."
             }
             check(signedInEmail != null && signedInEmail == requestEmail &&
                 parent.getString("email")?.lowercase(Locale.ROOT) == signedInEmail
