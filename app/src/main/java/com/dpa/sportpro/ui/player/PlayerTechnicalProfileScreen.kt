@@ -4,6 +4,7 @@ import android.app.DatePickerDialog
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -30,9 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
@@ -60,7 +59,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -88,7 +86,7 @@ import com.dpa.sportpro.ui.theme.NeonGreen
 import com.dpa.sportpro.ui.theme.TextMuted
 import com.dpa.sportpro.ui.theme.TextWhite
 import coil.compose.AsyncImage
-import java.io.File
+import coil.compose.AsyncImagePainter
 import java.io.IOException
 import java.text.ParseException
 import java.text.SimpleDateFormat
@@ -191,6 +189,7 @@ fun PlayerTechnicalProfileScreen(
                     firestorePlayerService.savePlayerProfile(profileWithStoredPhoto)
                     profileRepository.updateProfile(profileWithStoredPhoto)
                     selectedPlayerProfile = profileWithStoredPhoto
+                    profileWithStoredPhoto
                 },
                 onBackToRoster = { selectedPlayerProfile = null }
             )
@@ -257,6 +256,7 @@ private fun PlayerOwnTechnicalProfileScreen(
                     profile = profileWithStoredPhoto,
                     syncAccount = true
                 )
+                profileWithStoredPhoto
             },
             onBackToRoster = onBackClick
         )
@@ -364,6 +364,7 @@ private fun AdminPlayerRosterScreen(
                         player
                     }
                 }
+                profileWithStoredPhoto
             },
             onBackToRoster = { selectedPlayerId = null }
         )
@@ -769,76 +770,99 @@ private fun SinglePlayerDetailView(
     playerAttendance: List<PlayerAttendanceRecord>,
     canViewPrivateData: Boolean,
     canManageProfile: Boolean,
-    onSaveProfile: suspend (PlayerTechnicalProfile) -> Unit,
+    onSaveProfile: suspend (PlayerTechnicalProfile) -> PlayerTechnicalProfile,
     onBackToRoster: () -> Unit
 ) {
-    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var isEditing by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
 
-    var fullName by remember(profile) { mutableStateOf(profile.fullName) }
-    var dateOfBirth by remember(profile) { mutableStateOf(profile.dateOfBirth) }
-    var primaryPosition by remember(profile) { mutableStateOf(profile.primaryPosition) }
-    var secondaryPosition by remember(profile) { mutableStateOf(profile.secondaryPosition) }
-    var dominantFoot by remember(profile) { mutableStateOf(profile.dominantFoot) }
-    var heightText by remember(profile) { mutableStateOf(profile.heightMeters.toString()) }
-    var weightText by remember(profile) { mutableStateOf(profile.weightKilograms.toString()) }
-    var photoUri by remember(profile) { mutableStateOf(profile.profilePhotoUri) }
-    var contactPhone by remember(profile) { mutableStateOf(profile.contactPhone) }
-    var emergencyName by remember(profile) { mutableStateOf(profile.emergencyContactName) }
-    var emergencyRelationship by remember(profile) { mutableStateOf(profile.emergencyRelationship) }
-    var emergencyPhone by remember(profile) { mutableStateOf(profile.emergencyPhone) }
+    var fullName by remember(profile.id) { mutableStateOf(profile.fullName) }
+    var dateOfBirth by remember(profile.id) { mutableStateOf(profile.dateOfBirth) }
+    var primaryPosition by remember(profile.id) { mutableStateOf(profile.primaryPosition) }
+    var secondaryPosition by remember(profile.id) { mutableStateOf(profile.secondaryPosition) }
+    var dominantFoot by remember(profile.id) { mutableStateOf(profile.dominantFoot) }
+    var heightText by remember(profile.id) { mutableStateOf(profile.heightMeters.toString()) }
+    var weightText by remember(profile.id) { mutableStateOf(profile.weightKilograms.toString()) }
+    var photoUri by remember(profile.id) { mutableStateOf(profile.profilePhotoUri) }
+    var contactPhone by remember(profile.id) { mutableStateOf(profile.contactPhone) }
+    var emergencyName by remember(profile.id) { mutableStateOf(profile.emergencyContactName) }
+    var emergencyRelationship by remember(profile.id) { mutableStateOf(profile.emergencyRelationship) }
+    var emergencyPhone by remember(profile.id) { mutableStateOf(profile.emergencyPhone) }
     var formError by remember { mutableStateOf<String?>(null) }
     var photoError by remember { mutableStateOf<String?>(null) }
+    var successMessage by remember { mutableStateOf<String?>(null) }
 
     val galleryPicker = rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: SecurityException) {
-                photoError = "No se pudo conservar el acceso a la foto."
-            }
-            if (photoError == null) {
-                photoUri = uri.toString()
-            }
-        }
-    }
-
-    val cameraPicker = rememberLauncherForActivityResult(contract = ActivityResultContracts.TakePicturePreview()) { bitmap: Bitmap? ->
-        if (bitmap != null) {
-            try {
-                val photoFile = File(context.filesDir, "player_${profile.id}_photo.jpg")
-                photoFile.outputStream().use { output ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
+            val previousPhotoUri = photoUri
+            photoError = null
+            successMessage = null
+            photoUri = uri.toString()
+            coroutineScope.launch {
+                isSaving = true
+                try {
+                    photoUri = onSaveProfile(profile.copy(profilePhotoUri = uri.toString()))
+                        .profilePhotoUri
+                    successMessage = "Foto de perfil guardada correctamente."
+                } catch (error: IOException) {
+                    photoUri = previousPhotoUri
+                    photoError = error.message ?: "No se pudo subir la foto."
+                } catch (error: FirebaseException) {
+                    photoUri = previousPhotoUri
+                    photoError = "Firebase no pudo guardar la foto: ${error.message}"
+                } catch (_: SecurityException) {
+                    photoUri = previousPhotoUri
+                    photoError = "No se pudo acceder a la foto seleccionada."
+                } finally {
+                    isSaving = false
                 }
-                photoUri = Uri.fromFile(photoFile).toString()
-                photoError = null
-            } catch (_: IOException) {
-                photoError = "No se pudo guardar la foto tomada."
             }
         }
     }
 
-    fun cancelEditing() {
-        fullName = profile.fullName
-        dateOfBirth = profile.dateOfBirth
-        primaryPosition = profile.primaryPosition
-        secondaryPosition = profile.secondaryPosition
-        dominantFoot = profile.dominantFoot
-        heightText = profile.heightMeters.toString()
-        weightText = profile.weightKilograms.toString()
-        photoUri = profile.profilePhotoUri
-        contactPhone = profile.contactPhone
-        emergencyName = profile.emergencyContactName
-        emergencyRelationship = profile.emergencyRelationship
-        emergencyPhone = profile.emergencyPhone
-        formError = null
-        photoError = null
-        isEditing = false
+    fun saveProfile() {
+        val height = heightText.toDoubleOrNull()
+        val weight = weightText.toDoubleOrNull()
+        if (fullName.isBlank() || dateOfBirth.isBlank() || primaryPosition.isBlank() ||
+            height == null || height <= 0.0 || weight == null || weight <= 0.0
+        ) {
+            formError = "Completa los campos obligatorios y revisa los datos físicos."
+            successMessage = null
+            return
+        }
+
+        val updated = profile.copy(
+            fullName = fullName.trim(),
+            dateOfBirth = dateOfBirth,
+            primaryPosition = primaryPosition,
+            secondaryPosition = secondaryPosition,
+            dominantFoot = dominantFoot,
+            heightMeters = height,
+            weightKilograms = weight,
+            profilePhotoUri = photoUri,
+            contactPhone = contactPhone.trim(),
+            emergencyContactName = emergencyName.trim(),
+            emergencyRelationship = emergencyRelationship,
+            emergencyPhone = emergencyPhone.trim()
+        )
+        coroutineScope.launch {
+            isSaving = true
+            formError = null
+            successMessage = null
+            try {
+                val savedProfile = onSaveProfile(updated)
+                photoUri = savedProfile.profilePhotoUri
+                successMessage = "Cambios guardados correctamente."
+            } catch (error: IOException) {
+                formError = error.message ?: "No se pudo subir la foto."
+            } catch (error: FirebaseException) {
+                formError = "Firebase no pudo guardar la ficha: ${error.message}"
+            } catch (_: SecurityException) {
+                formError = "No se pudo acceder a la foto seleccionada."
+            } finally {
+                isSaving = false
+            }
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -856,7 +880,7 @@ private fun SinglePlayerDetailView(
                 )
             }
             Text(
-                text = if (isEditing) "Editar Ficha" else "Ficha del Jugador",
+                text = "Ficha del Jugador",
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = 8.dp),
@@ -864,12 +888,6 @@ private fun SinglePlayerDetailView(
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold
             )
-            if (!isEditing && canManageProfile) {
-                TextButton(onClick = { isEditing = true }) {
-                    Icon(Icons.Default.Edit, contentDescription = null, tint = NeonGreen)
-                    Text(" Editar", color = NeonGreen, fontWeight = FontWeight.SemiBold)
-                }
-            }
         }
 
         Column(
@@ -881,103 +899,62 @@ private fun SinglePlayerDetailView(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             PlayerIdentityCard(
-                name = if (isEditing) fullName else profile.fullName,
+                name = if (canManageProfile) fullName else profile.fullName,
                 category = profile.category,
-                primaryPosition = if (isEditing) primaryPosition else profile.primaryPosition,
-                photoUri = if (isEditing) photoUri else profile.profilePhotoUri
+                primaryPosition = if (canManageProfile) primaryPosition else profile.primaryPosition,
+                photoUri = if (canManageProfile) photoUri else profile.profilePhotoUri,
+                onPhotoClick = if (canManageProfile && !isSaving) {
+                    { galleryPicker.launch(arrayOf("image/*")) }
+                } else {
+                    null
+                }
             )
+            if (photoError != null) {
+                Text(photoError.orEmpty(), color = ErrorRed, fontSize = 13.sp)
+            }
 
-            if (isEditing) {
+            if (canManageProfile) {
                 ProfileEditor(
                     fullName = fullName,
-                    onFullNameChange = { fullName = it },
+                    onFullNameChange = { fullName = it; successMessage = null },
                     dateOfBirth = dateOfBirth,
-                    onDateOfBirthChange = { dateOfBirth = it },
+                    onDateOfBirthChange = { dateOfBirth = it; successMessage = null },
                     primaryPosition = primaryPosition,
-                    onPrimaryPositionChange = { primaryPosition = it },
+                    onPrimaryPositionChange = { primaryPosition = it; successMessage = null },
                     secondaryPosition = secondaryPosition,
-                    onSecondaryPositionChange = { secondaryPosition = it },
+                    onSecondaryPositionChange = { secondaryPosition = it; successMessage = null },
                     dominantFoot = dominantFoot,
-                    onDominantFootChange = { dominantFoot = it },
+                    onDominantFootChange = { dominantFoot = it; successMessage = null },
                     heightText = heightText,
-                    onHeightChange = { heightText = it },
+                    onHeightChange = { heightText = it; successMessage = null },
                     weightText = weightText,
-                    onWeightChange = { weightText = it },
+                    onWeightChange = { weightText = it; successMessage = null },
                     contactPhone = contactPhone,
-                    onContactPhoneChange = { contactPhone = it },
+                    onContactPhoneChange = { contactPhone = it; successMessage = null },
                     emergencyName = emergencyName,
-                    onEmergencyNameChange = { emergencyName = it },
+                    onEmergencyNameChange = { emergencyName = it; successMessage = null },
                     emergencyRelationship = emergencyRelationship,
-                    onEmergencyRelationshipChange = { emergencyRelationship = it },
+                    onEmergencyRelationshipChange = { emergencyRelationship = it; successMessage = null },
                     emergencyPhone = emergencyPhone,
-                    onEmergencyPhoneChange = { emergencyPhone = it },
-                    onChooseGallery = { galleryPicker.launch(arrayOf("image/*")) },
-                    onTakePhoto = { cameraPicker.launch(null) },
-                    photoError = photoError
+                    onEmergencyPhoneChange = { emergencyPhone = it; successMessage = null }
                 )
                 formError?.let { Text(it, color = ErrorRed, fontSize = 13.sp) }
-                Row(
+                successMessage?.let { Text(it, color = NeonGreen, fontSize = 13.sp) }
+                Button(
+                    onClick = ::saveProfile,
+                    enabled = !isSaving,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                    contentPadding = PaddingValues(vertical = 14.dp)
                 ) {
-                    TextButton(
-                        onClick = ::cancelEditing,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(vertical = 14.dp)
-                    ) {
-                        Text("Cancelar", color = TextMuted)
-                    }
-                    Button(
-                        onClick = {
-                            val height = heightText.toDoubleOrNull()
-                            val weight = weightText.toDoubleOrNull()
-                            if (fullName.isBlank() || dateOfBirth.isBlank() || primaryPosition.isBlank() ||
-                                height == null || height <= 0.0 || weight == null || weight <= 0.0
-                            ) {
-                                formError = "Completa los campos obligatorios y revisa los datos físicos."
-                            } else {
-                                val updated = profile.copy(
-                                    fullName = fullName.trim(),
-                                    dateOfBirth = dateOfBirth,
-                                    primaryPosition = primaryPosition,
-                                    secondaryPosition = secondaryPosition,
-                                    dominantFoot = dominantFoot,
-                                    heightMeters = height,
-                                    weightKilograms = weight,
-                                    profilePhotoUri = photoUri,
-                                    contactPhone = contactPhone.trim(),
-                                    emergencyContactName = emergencyName.trim(),
-                                    emergencyRelationship = emergencyRelationship,
-                                    emergencyPhone = emergencyPhone.trim()
-                                )
-                                coroutineScope.launch {
-                                    isSaving = true
-                                    try {
-                                        onSaveProfile(updated)
-                                        formError = null
-                                        isEditing = false
-                                    } catch (error: IOException) {
-                                        formError = error.message ?: "No se pudo subir la foto."
-                                    } catch (error: FirebaseException) {
-                                        formError = "Firebase no pudo guardar la ficha: ${error.message}"
-                                    } finally {
-                                        isSaving = false
-                                    }
-                                }
-                            }
-                        },
-                        enabled = !isSaving,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
-                        contentPadding = PaddingValues(vertical = 14.dp)
-                    ) {
-                        Text(
-                            if (isSaving) "Guardando..." else "Guardar Ficha",
-                            color = DarkBackground,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Text(
+                        if (isSaving) "Guardando..." else "Guardar cambios",
+                        color = DarkBackground,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
+                PhysicalHistoryCard(profile)
+                AttendanceHistoryCard(playerAttendance)
             } else {
                 PhysicalSummary(profile)
                 InformationCard(title = "Datos Personales") {
@@ -1016,6 +993,7 @@ private fun PlayerIdentityCard(
     category: String,
     primaryPosition: String,
     photoUri: String,
+    onPhotoClick: (() -> Unit)? = null,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1023,7 +1001,7 @@ private fun PlayerIdentityCard(
         colors = CardDefaults.cardColors(containerColor = CardBackground),
     ) {
         Row(modifier = Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            ProfileAvatar(photoUri = photoUri, size = 76)
+            ProfileAvatar(photoUri = photoUri, size = 76, onClick = onPhotoClick)
             Column(modifier = Modifier.padding(start = 16.dp)) {
                 Text(name, color = TextWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(
@@ -1220,9 +1198,6 @@ private fun ProfileEditor(
     onEmergencyRelationshipChange: (String) -> Unit,
     emergencyPhone: String,
     onEmergencyPhoneChange: (String) -> Unit,
-    onChooseGallery: () -> Unit,
-    onTakePhoto: () -> Unit,
-    photoError: String?,
 ) {
     val context = LocalContext.current
     InformationCard(title = "Datos del jugador") {
@@ -1262,24 +1237,6 @@ private fun ProfileEditor(
             keyboardType = KeyboardType.Decimal,
         )
         ProfileInput(weightText, onWeightChange, "Peso (kg)", keyboardType = KeyboardType.Decimal)
-    }
-
-    InformationCard(title = "Foto de perfil") {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ActionButton(
-                text = "Cámara",
-                icon = Icons.Default.CameraAlt,
-                modifier = Modifier.weight(1f),
-                onClick = onTakePhoto,
-            )
-            ActionButton(
-                text = "Galería",
-                icon = Icons.Default.AddAPhoto,
-                modifier = Modifier.weight(1f),
-                onClick = onChooseGallery,
-            )
-        }
-        photoError?.let { Text(it, color = ErrorRed, fontSize = 12.sp) }
     }
 
     InformationCard(title = "Contacto") {
@@ -1360,33 +1317,17 @@ private fun SelectInput(
 }
 
 @Composable
-private fun ActionButton(
-    text: String,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Button(
-        onClick = onClick,
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = DarkBackground),
-    ) {
-        Icon(icon, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(18.dp))
-        Text(" $text", color = TextWhite, maxLines = 1)
-    }
-}
-
-@Composable
-private fun ProfileAvatar(photoUri: String, size: Int) {
+private fun ProfileAvatar(photoUri: String, size: Int, onClick: (() -> Unit)? = null) {
     val bitmap = loadProfileBitmap(photoUri)
     val photoScheme = Uri.parse(photoUri).scheme
     val isRemoteImage = photoScheme == "https" || photoScheme == "http"
+    var remoteImageLoaded by remember(photoUri) { mutableStateOf(false) }
     Box(
         modifier =
             Modifier.size(size.dp)
                 .background(DarkBackground, CircleShape)
-                .border(1.5.dp, NeonGreen, CircleShape),
+                .border(1.5.dp, NeonGreen, CircleShape)
+                .clickable(enabled = onClick != null) { onClick?.invoke() },
         contentAlignment = Alignment.Center,
     ) {
         if (isRemoteImage) {
@@ -1395,7 +1336,25 @@ private fun ProfileAvatar(photoUri: String, size: Int) {
                 contentDescription = "Foto de perfil del jugador",
                 modifier = Modifier.size(size.dp).clip(CircleShape),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                onState = { state ->
+                    remoteImageLoaded = state is AsyncImagePainter.State.Success
+                    if (state is AsyncImagePainter.State.Error) {
+                        Log.e(
+                            "ProfileAvatar",
+                            "No se pudo cargar la foto remota del perfil.",
+                            state.result.throwable,
+                        )
+                    }
+                },
             )
+            if (!remoteImageLoaded) {
+                Icon(
+                    Icons.Default.Person,
+                    contentDescription = "Foto de perfil no disponible",
+                    tint = NeonGreen,
+                    modifier = Modifier.size((size / 2).dp),
+                )
+            }
         } else if (bitmap != null) {
             Image(
                 bitmap = bitmap.asImageBitmap(),
@@ -1410,6 +1369,22 @@ private fun ProfileAvatar(photoUri: String, size: Int) {
                 tint = NeonGreen,
                 modifier = Modifier.size((size / 2).dp),
             )
+        }
+        if (onClick != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(24.dp)
+                    .background(NeonGreen, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Default.AddAPhoto,
+                    contentDescription = "Cambiar foto de perfil",
+                    tint = DarkBackground,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
         }
     }
 }
