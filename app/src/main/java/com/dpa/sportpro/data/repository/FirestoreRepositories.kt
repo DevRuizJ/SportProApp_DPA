@@ -9,6 +9,7 @@ import com.dpa.sportpro.data.model.RegisteredPlayer
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.DocumentSnapshot
 import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
@@ -38,6 +39,30 @@ class FirestoreAcademyService(
             }
         )
         firestore.collection("academies").document(academy.id).set(academyData).await()
+    }
+
+    suspend fun updateAcademy(academy: Academy) {
+        val academyData = mapOf(
+            "id" to academy.id,
+            "name" to academy.name,
+            "shieldUrl" to academy.shieldUrl,
+            "crestUri" to academy.shieldUrl,
+            "mainVenue" to academy.mainVenue,
+            "venue" to academy.mainVenue,
+            "description" to academy.description,
+            "categories" to academy.categories.map {
+                mapOf(
+                    "id" to it.id,
+                    "name" to it.name,
+                    "coachId" to (it.coachId ?: ""),
+                    "coachName" to it.coachName
+                )
+            }
+        )
+        firestore.collection("academies")
+            .document(academy.id)
+            .set(academyData, SetOptions.merge())
+            .await()
     }
 
     fun listenToAcademies(

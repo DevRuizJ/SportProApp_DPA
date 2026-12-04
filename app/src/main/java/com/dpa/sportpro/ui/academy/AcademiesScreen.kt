@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
@@ -76,7 +77,12 @@ import java.util.UUID
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.launch
 
-private data class CategoryDraft(val name: String = "", val coachName: String = "")
+private data class CategoryDraft(
+    val name: String = "",
+    val coachName: String = "",
+    val id: String = "",
+    val coachId: String? = null
+)
 
 @Composable
 fun AcademiesScreen(
@@ -92,9 +98,27 @@ fun AcademiesScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
     var successMessage by remember { mutableStateOf<String?>(null) }
+    var selectedAcademyId by remember { mutableStateOf<String?>(null) }
+    val selectedAcademy = academies.firstOrNull { it.id == selectedAcademyId }
 
     Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        if (selectedAcademy != null) {
+            AcademyDetailScreen(
+                academy = selectedAcademy,
+                canManage = canManage,
+                onBack = { selectedAcademyId = null },
+                onSave = { updatedAcademy ->
+                    firestoreAcademyService.updateAcademy(updatedAcademy)
+                    repository.replaceAcademy(updatedAcademy)
+                    successMessage = "Academia ${updatedAcademy.name} actualizada correctamente."
+                },
+                onUploadImage = { imageUri ->
+                    val imageFileName = "academy_${selectedAcademy.id}_${UUID.randomUUID()}.jpg"
+                    storageRepository.uploadImage(context, imageUri, imageFileName)
+                        ?: throw IOException("No se pudo leer la imagen seleccionada.")
+                }
+            )
+        } else Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 20.dp),
@@ -185,7 +209,16 @@ fun AcademiesScreen(
                                 .padding(bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
-                        filteredAcademies.forEach { academy -> AcademyCard(academy) }
+                        filteredAcademies.forEach { academy ->
+                            AcademyCard(
+                                academy = academy,
+                                onClick = if (canManage) {
+                                    { selectedAcademyId = academy.id }
+                                } else {
+                                    null
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -233,9 +266,11 @@ fun AcademiesScreen(
 }
 
 @Composable
-private fun AcademyCard(academy: Academy) {
+private fun AcademyCard(academy: Academy, onClick: (() -> Unit)? = null) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = onClick != null) { onClick?.invoke() },
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = CardBackground),
     ) {
@@ -342,6 +377,287 @@ private fun AcademyCard(academy: Academy) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AcademyDetailScreen(
+    academy: Academy,
+    canManage: Boolean,
+    onBack: () -> Unit,
+    onSave: suspend (Academy) -> Unit,
+    onUploadImage: suspend (Uri) -> String,
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var name by remember(academy.id) { mutableStateOf(academy.name) }
+    var venue by remember(academy.id) { mutableStateOf(academy.mainVenue) }
+    var description by remember(academy.id) { mutableStateOf(academy.description) }
+    var shieldUrl by remember(academy.id) { mutableStateOf(academy.shieldUrl) }
+    var imagePreview by remember(academy.id) { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var successMessage by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+    val categories = remember(academy.id) {
+        mutableStateListOf<CategoryDraft>().apply {
+            addAll(
+                academy.categories.map {
+                    CategoryDraft(
+                        name = it.name,
+                        coachName = it.coachName,
+                        id = it.id,
+                        coachId = it.coachId
+                    )
+                }
+            )
+        }
+    }
+
+    val imagePicker =
+        rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument()) {
+            uri: Uri? ->
+            if (uri != null && canManage && !isSaving) {
+                imagePreview = uri.toString()
+                errorMessage = null
+                successMessage = null
+                coroutineScope.launch {
+                    isSaving = true
+                    try {
+                        val uploadedUrl = onUploadImage(uri)
+                        onSave(academy.copy(shieldUrl = uploadedUrl, crestUri = uploadedUrl))
+                        shieldUrl = uploadedUrl
+                        imagePreview = null
+                        successMessage = "Escudo actualizado correctamente."
+                    } catch (error: IOException) {
+                        imagePreview = null
+                        errorMessage = error.message ?: "No se pudo subir el escudo."
+                    } catch (error: FirebaseFirestoreException) {
+                        imagePreview = null
+                        errorMessage = "Firebase no pudo guardar el escudo: ${error.message}"
+                    } catch (error: IllegalStateException) {
+                        imagePreview = null
+                        errorMessage = "No se pudo guardar el escudo: ${error.message}"
+                    } finally {
+                        isSaving = false
+                    }
+                }
+            }
+        }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Volver a academias",
+                        tint = TextWhite
+                    )
+                }
+                Text(
+                    if (canManage) "Editar academia" else "Detalle de academia",
+                    modifier = Modifier.weight(1f),
+                    color = TextWhite,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardBackground)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(124.dp)
+                                .background(DarkBackground, RoundedCornerShape(24.dp))
+                                .border(1.dp, InputBorder, RoundedCornerShape(24.dp))
+                                .clickable(enabled = canManage && !isSaving) {
+                                    imagePicker.launch(arrayOf("image/*"))
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val imageModel = imagePreview ?: shieldUrl
+                            if (imageModel.isNotBlank()) {
+                                AsyncImage(
+                                    model = imageModel,
+                                    contentDescription = "Escudo de ${academy.name}",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Default.Shield,
+                                    contentDescription = "Sin escudo",
+                                    tint = NeonGreen,
+                                    modifier = Modifier.size(56.dp)
+                                )
+                            }
+                            if (canManage) {
+                                Icon(
+                                    Icons.Default.AddAPhoto,
+                                    contentDescription = "Cambiar escudo",
+                                    tint = DarkBackground,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(8.dp)
+                                        .size(30.dp)
+                                        .background(NeonGreen, CircleShape)
+                                        .padding(6.dp)
+                                )
+                            }
+                        }
+                        if (canManage) {
+                            Text(
+                                if (isSaving) "Guardando escudo..." else "Toca la imagen para cambiar el escudo",
+                                color = TextMuted,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 10.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (canManage) {
+                    InformationAcademyCard(title = "Información del club") {
+                        AcademyInput(name, { name = it; successMessage = null }, "Nombre de academia/club")
+                        AcademyInput(venue, { venue = it; successMessage = null }, "Sede principal")
+                        AcademyInput(
+                            description,
+                            { description = it; successMessage = null },
+                            "Descripción",
+                            singleLine = false
+                        )
+                    }
+                    InformationAcademyCard(title = "Categorías y directores técnicos") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Categorías",
+                                modifier = Modifier.weight(1f),
+                                color = TextWhite,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            TextButton(onClick = {
+                                categories.add(CategoryDraft(id = "cat_${UUID.randomUUID()}"))
+                                successMessage = null
+                            }) {
+                                Icon(Icons.Default.Add, contentDescription = null, tint = NeonGreen)
+                                Text("Agregar", color = NeonGreen)
+                            }
+                        }
+                        categories.forEachIndexed { index, category ->
+                            CategoryInput(
+                                category = category,
+                                canRemove = true,
+                                onCategoryChange = {
+                                    categories[index] = it
+                                    successMessage = null
+                                },
+                                onRemove = {
+                                    categories.removeAt(index)
+                                    successMessage = null
+                                }
+                            )
+                        }
+                    }
+                    errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                    successMessage?.let { Text(it, color = NeonGreen, fontSize = 13.sp) }
+                    Button(
+                        onClick = {
+                            if (name.isBlank() || venue.isBlank() || description.isBlank() ||
+                                categories.isEmpty() || categories.any { it.name.isBlank() }
+                            ) {
+                                errorMessage = "Completa el nombre, la sede, descripción y cada categoría."
+                                successMessage = null
+                            } else {
+                                val updatedAcademy = academy.copy(
+                                    name = name.trim(),
+                                    mainVenue = venue.trim(),
+                                    venue = venue.trim(),
+                                    description = description.trim(),
+                                    shieldUrl = shieldUrl,
+                                    crestUri = shieldUrl,
+                                    categories = categories.map { category ->
+                                        AcademyCategory(
+                                            id = category.id.ifBlank { "cat_${UUID.randomUUID()}" },
+                                            name = category.name.trim(),
+                                            coachId = category.coachId,
+                                            coachName = category.coachName.trim()
+                                        )
+                                    }
+                                )
+                                coroutineScope.launch {
+                                    isSaving = true
+                                    errorMessage = null
+                                    successMessage = null
+                                    try {
+                                        onSave(updatedAcademy)
+                                        successMessage = "Información de la academia guardada correctamente."
+                                    } catch (error: FirebaseFirestoreException) {
+                                        errorMessage = "Firebase no pudo actualizar la academia: ${error.message}"
+                                    } catch (error: IllegalStateException) {
+                                        errorMessage = "No se pudo actualizar la academia: ${error.message}"
+                                    } finally {
+                                        isSaving = false
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !isSaving,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonGreen)
+                    ) {
+                        Text(
+                            if (isSaving) "Guardando..." else "Guardar cambios",
+                            color = DarkBackground,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
+                    Text(academy.name, color = TextWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("Sede principal: ${academy.mainVenue}", color = TextMuted)
+                    if (academy.description.isNotBlank()) Text(academy.description, color = TextMuted)
+                    academy.categories.forEach { category ->
+                        Text("${category.name} • DT: ${category.coachName}", color = TextWhite)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InformationAcademyCard(title: String, content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = CardBackground)
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(title, color = TextWhite, fontWeight = FontWeight.Bold)
+            content()
         }
     }
 }

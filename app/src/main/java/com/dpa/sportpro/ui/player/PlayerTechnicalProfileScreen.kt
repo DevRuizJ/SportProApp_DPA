@@ -455,37 +455,45 @@ private fun AdminPlayerRosterScreen(
                                         ),
                                         onClick = { selectedPlayerId = player.id }
                                     ) {
-                                        Column(
+                                        val profile = player.technicalProfile
+                                            ?: player.toTechnicalProfile()
+                                        Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(14.dp)
+                                                .padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                (player.technicalProfile?.fullName
-                                                    ?: player.fullName).ifBlank { "Jugador" },
-                                                color = TextWhite,
-                                                fontWeight = FontWeight.Bold
+                                            ProfileAvatar(
+                                                photoUri = profile.profilePhotoUri,
+                                                size = 64
                                             )
-                                            if (player.email.isNotBlank()) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(start = 14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
                                                 Text(
-                                                    player.email,
+                                                    "Posición: ${profile.primaryPosition.ifBlank { "Sin registrar" }}",
+                                                    color = TextWhite,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    "Altura: ${if (profile.heightMeters > 0) String.format(Locale.US, "%.2f m", profile.heightMeters) else "Sin registrar"}",
+                                                    color = TextMuted,
+                                                    fontSize = 13.sp
+                                                )
+                                                Text(
+                                                    "Peso: ${if (profile.weightKilograms > 0) String.format(Locale.US, "%.1f kg", profile.weightKilograms) else "Sin registrar"}",
+                                                    color = TextMuted,
+                                                    fontSize = 13.sp
+                                                )
+                                                Text(
+                                                    "Pierna hábil: ${profile.dominantFoot.ifBlank { "Sin registrar" }}",
                                                     color = TextMuted,
                                                     fontSize = 13.sp
                                                 )
                                             }
-                                            if (player.birthDate.isNotBlank()) {
-                                                Text(
-                                                    "Fecha de nacimiento: ${player.birthDate}",
-                                                    color = TextMuted,
-                                                    fontSize = 13.sp
-                                                )
-                                            }
-                                            Text(
-                                                "Toca para ver la ficha técnica",
-                                                color = NeonGreen,
-                                                fontSize = 12.sp,
-                                                modifier = Modifier.padding(top = 6.dp)
-                                            )
                                         }
                                     }
                                 }
