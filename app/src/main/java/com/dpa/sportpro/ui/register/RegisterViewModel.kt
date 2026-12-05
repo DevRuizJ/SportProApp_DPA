@@ -31,8 +31,17 @@ class RegisterViewModel(
                 selectedRole = role,
                 selectedAcademyId = if (role == UserRole.PARENT) "" else currentState.selectedAcademyId,
                 selectedAcademyName = if (role == UserRole.PARENT) "" else currentState.selectedAcademyName,
-                selectedCategoryId = if (role == UserRole.PARENT) "" else currentState.selectedCategoryId,
-                selectedCategoryName = if (role == UserRole.PARENT) "" else currentState.selectedCategoryName,
+                selectedCategoryId = if (role == UserRole.PLAYER) {
+                    currentState.selectedCategoryId
+                } else {
+                    ""
+                },
+                selectedCategoryName = if (role == UserRole.PLAYER) {
+                    currentState.selectedCategoryName
+                } else {
+                    ""
+                },
+                categoryError = null,
                 roleError = null,
                 birthDateError = if (role == UserRole.PARENT && currentState.isMinor) {
                     "El apoderado debe ser mayor de edad."
@@ -178,11 +187,15 @@ class RegisterViewModel(
             } else null
 
         val academyError =
-            if (state.selectedRole == UserRole.PLAYER &&
+            if ((state.selectedRole == UserRole.PLAYER || state.selectedRole == UserRole.COACH) &&
                 state.selectedAcademyId.isBlank()
             ) {
                 isValid = false
-                "Selecciona el club al que perteneces."
+                if (state.selectedRole == UserRole.COACH) {
+                    "Selecciona el club al que perteneces como entrenador."
+                } else {
+                    "Selecciona el club al que perteneces."
+                }
             } else null
 
         val categoryError =

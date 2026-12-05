@@ -214,6 +214,7 @@ fun drawerOptions(role: UserRole): List<DrawerMenuOption> {
                     option("moderation", "Moderación de contenido", "Revisa reportes y protege la comunidad.", Icons.Default.Security),
                     option("academies", "Configuración de Equipos", "Gestiona academias, categorías y directores técnicos.", Icons.Default.Settings),
                     option("player-profile", "Ficha Técnica de Jugadores", "Consulta datos deportivos y evolución física.", Icons.Default.Person),
+                    option("coach-profiles", "Ficha Técnica de Entrenadores", "Consulta y modifica perfiles y categorías asignadas.", Icons.Default.Badge),
                     option("monthly-fees", "Mensualidades", "Controla cuotas por jugador y periodo.", Icons.Default.CalendarMonth),
                     option("event-catalog", "Catálogo de Eventos", "Configura acciones del partido por categoría.", Icons.Default.Badge),
                     option("announcements", "Anuncios oficiales", "Publica comunicados para padres y jugadores.", Icons.Default.Badge),

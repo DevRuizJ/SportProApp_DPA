@@ -35,6 +35,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +67,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.dpa.sportpro.data.model.Academy
 import com.dpa.sportpro.data.model.AcademyCategory
+import com.dpa.sportpro.data.model.UserProfile
+import com.dpa.sportpro.data.model.sortedByCategoryName
 import com.dpa.sportpro.data.repository.AcademyRepository
 import com.dpa.sportpro.data.repository.FirestoreAcademyService
 import com.dpa.sportpro.data.repository.SupabaseStorageRepositoryImpl
@@ -73,16 +79,24 @@ import com.dpa.sportpro.ui.theme.NeonGreen
 import com.dpa.sportpro.ui.theme.TextMuted
 import com.dpa.sportpro.ui.theme.TextWhite
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.launch
 
 private data class CategoryDraft(
     val name: String = "",
-    val coachName: String = "",
     val id: String = "",
-    val coachId: String? = null
 )
+
+private fun categoryDisplayName(draft: CategoryDraft): String =
+    "Sub-${draft.name.trim()}"
+
+private fun categorySuffix(name: String): String =
+    name.trim().removePrefixIgnoreCase("Sub-").trim()
+
+private fun String.removePrefixIgnoreCase(prefix: String): String =
+    if (startsWith(prefix, ignoreCase = true)) drop(prefix.length) else this
 
 @Composable
 fun AcademiesScreen(
@@ -94,6 +108,7 @@ fun AcademiesScreen(
     val firestoreAcademyService = remember { FirestoreAcademyService() }
     val storageRepository = remember { SupabaseStorageRepositoryImpl() }
     val academies by repository.academiesState.collectAsState()
+    val availableCoaches by repository.availableCoachesState.collectAsState()
     val repositoryLoadError by repository.loadError.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -106,9 +121,16 @@ fun AcademiesScreen(
             AcademyDetailScreen(
                 academy = selectedAcademy,
                 canManage = canManage,
+                coaches = availableCoaches,
                 onBack = { selectedAcademyId = null },
                 onSave = { updatedAcademy ->
                     firestoreAcademyService.updateAcademy(updatedAcademy)
+                    firestoreAcademyService.saveCategoryCoachAssignments(
+                        academyId = updatedAcademy.id,
+                        categoryCoachIds = updatedAcademy.categories.associate { category ->
+                            category.id to category.assignedCoachIds.toSet()
+                        }
+                    )
                     repository.replaceAcademy(updatedAcademy)
                     successMessage = "Academia ${updatedAcademy.name} actualizada correctamente."
                 },
@@ -143,6 +165,7 @@ fun AcademiesScreen(
                             tint = TextWhite,
                         )
                     }
+
                 }
 
                 OutlinedTextField(
@@ -347,33 +370,41 @@ private fun AcademyCard(academy: Academy, onClick: (() -> Unit)? = null) {
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
             )
-            academy.categories.forEach { category ->
-                Row(
+            academy.categories.sortedByCategoryName().forEach { category ->
+                Column(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         category.name,
                         color = TextWhite,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.PersonAdd,
-                            contentDescription = "Director técnico",
-                            tint = TextMuted,
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Text(
-                            " DT: ${category.coachName}",
-                            color = TextMuted,
-                            modifier = Modifier.padding(start = 4.dp),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontSize = 14.sp,
-                        )
+                    if (category.assignedCoachNames.isEmpty()) {
+                        Text("DT: Sin asignar", color = TextMuted, fontSize = 13.sp)
+                    } else {
+                        category.assignedCoachNames.forEach { coachName ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    Icons.Default.PersonAdd,
+                                    contentDescription = "Director técnico",
+                                    tint = TextMuted,
+                                    modifier = Modifier.padding(top = 2.dp).size(15.dp),
+                                )
+                                Text(
+                                    "DT: $coachName",
+                                    color = TextMuted,
+                                    modifier = Modifier.padding(start = 6.dp).weight(1f),
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -382,9 +413,176 @@ private fun AcademyCard(academy: Academy, onClick: (() -> Unit)? = null) {
 }
 
 @Composable
+private fun CoachCategoryAssignmentDialog(
+    academy: Academy,
+    categoryId: String,
+    coaches: List<UserProfile>,
+    onDismiss: () -> Unit,
+    onAdd: (Set<String>) -> Unit,
+) {
+    val category = academy.categories.firstOrNull { it.id == categoryId }
+    val eligibleCoaches = remember(academy.id, academy.name, coaches) {
+        coaches.filter { coach ->
+            coach.academyId == academy.id ||
+                (coach.academyId.isBlank() &&
+                    coach.academyName.equals(academy.name, ignoreCase = true))
+        }
+    }
+    var selectedCoachIds by remember(
+        academy.id,
+        categoryId,
+        eligibleCoaches.map { it.uid }.toSet()
+    ) {
+        mutableStateOf(
+            category?.assignedCoachIds
+                ?.toSet()
+                ?.intersect(eligibleCoaches.map { it.uid }.toSet())
+                .orEmpty()
+        )
+    }
+    var searchQuery by remember(academy.id, categoryId) { mutableStateOf("") }
+    var dropdownExpanded by remember { mutableStateOf(false) }
+    val filteredCoaches = eligibleCoaches
+        .filter { coach ->
+            "${coach.names} ${coach.lastNames}".contains(searchQuery.trim(), ignoreCase = true) ||
+                coach.email.contains(searchQuery.trim(), ignoreCase = true)
+        }
+        .filterNot { it.uid in selectedCoachIds }
+        .sortedBy { "${it.names} ${it.lastNames}".lowercase(Locale.ROOT) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardBackground,
+        title = {
+            Text("Añadir entrenador(es)", color = TextWhite, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 500.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Club: ${academy.name}", color = TextMuted, fontSize = 13.sp)
+                Text(
+                    "Selecciona entrenadores registrados en este club. Los cambios se guardarán al pulsar Guardar cambios en la academia.",
+                    color = TextMuted,
+                    fontSize = 12.sp
+                )
+                Text(
+                    category?.name.orEmpty(),
+                    color = NeonGreen,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                if (eligibleCoaches.isEmpty()) {
+                    Text(
+                        "No hay entrenadores registrados para este club.",
+                        color = TextMuted,
+                        fontSize = 13.sp
+                    )
+                }
+                Box {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = {
+                            searchQuery = it
+                            dropdownExpanded = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Buscar entrenador") },
+                        placeholder = { Text("Escribe un nombre") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = TextMuted)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = academyTextFieldColors()
+                    )
+                    DropdownMenu(
+                        expanded = dropdownExpanded && filteredCoaches.isNotEmpty(),
+                        onDismissRequest = { dropdownExpanded = false },
+                        modifier = Modifier.background(CardBackground)
+                    ) {
+                        filteredCoaches.forEach { coach ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(
+                                            "${coach.names} ${coach.lastNames}".trim(),
+                                            color = TextWhite
+                                        )
+                                        Text(coach.email, color = TextMuted, fontSize = 11.sp)
+                                    }
+                                },
+                                onClick = {
+                                    selectedCoachIds = selectedCoachIds + coach.uid
+                                    searchQuery = ""
+                                    dropdownExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+                Text("Entrenadores añadidos", color = TextWhite, fontWeight = FontWeight.SemiBold)
+                val selectedCoaches = eligibleCoaches.filter { it.uid in selectedCoachIds }
+                if (selectedCoaches.isEmpty()) {
+                    Text("Aún no se añadieron entrenadores.", color = TextMuted, fontSize = 12.sp)
+                }
+                selectedCoaches.forEach { coach ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(DarkBackground, RoundedCornerShape(10.dp))
+                            .padding(start = 12.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "${coach.names} ${coach.lastNames}".trim(),
+                                color = TextWhite,
+                                fontSize = 13.sp
+                            )
+                            if (coach.email.isNotBlank()) {
+                                Text(coach.email, color = TextMuted, fontSize = 11.sp)
+                            }
+                        }
+                        TextButton(onClick = { selectedCoachIds = selectedCoachIds - coach.uid }) {
+                            Text("Quitar", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+                if (category == null) {
+                    Text("No se encontró la categoría seleccionada.", color = TextMuted)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (category != null) onAdd(selectedCoachIds)
+                },
+                enabled = category != null,
+                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen)
+            ) {
+                Text(
+                    "Añadir entrenador(es)",
+                    color = DarkBackground,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar", color = TextMuted)
+            }
+        }
+    )
+}
+
+@Composable
 private fun AcademyDetailScreen(
     academy: Academy,
     canManage: Boolean,
+    coaches: List<UserProfile>,
     onBack: () -> Unit,
     onSave: suspend (Academy) -> Unit,
     onUploadImage: suspend (Uri) -> String,
@@ -399,15 +597,21 @@ private fun AcademyDetailScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var successMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
+    var coachAssignmentCategoryId by remember(academy.id) { mutableStateOf<String?>(null) }
+    var categoryCoachIds by remember(academy.id) {
+        mutableStateOf(
+            academy.categories.associate { category ->
+                category.id to category.assignedCoachIds.toSet()
+            }
+        )
+    }
     val categories = remember(academy.id) {
         mutableStateListOf<CategoryDraft>().apply {
             addAll(
-                academy.categories.map {
+                academy.categories.sortedByCategoryName().map {
                     CategoryDraft(
-                        name = it.name,
-                        coachName = it.coachName,
-                        id = it.id,
-                        coachId = it.coachId
+                        name = categorySuffix(it.name),
+                        id = it.id
                     )
                 }
             )
@@ -548,7 +752,7 @@ private fun AcademyDetailScreen(
                             singleLine = false
                         )
                     }
-                    InformationAcademyCard(title = "Categorías y directores técnicos") {
+                    InformationAcademyCard(title = "Categorías y entrenadores") {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "Categorías",
@@ -564,10 +768,25 @@ private fun AcademyDetailScreen(
                                 Text("Agregar", color = NeonGreen)
                             }
                         }
+                        Text(
+                            "Cada categoría se registra una sola vez. Puedes añadir varios entrenadores a cada una.",
+                            color = TextMuted,
+                            fontSize = 12.sp
+                        )
                         categories.forEachIndexed { index, category ->
+                            val assignedIds = categoryCoachIds[category.id].orEmpty()
+                            val assignedNames = assignedIds.mapNotNull { coachId ->
+                                coaches.firstOrNull { it.uid == coachId }?.let {
+                                    "${it.names} ${it.lastNames}".trim()
+                                }
+                            }
                             CategoryInput(
                                 category = category,
                                 canRemove = true,
+                                assignedCoachNames = assignedNames,
+                                onAddCoach = {
+                                    coachAssignmentCategoryId = category.id
+                                },
                                 onCategoryChange = {
                                     categories[index] = it
                                     successMessage = null
@@ -583,10 +802,20 @@ private fun AcademyDetailScreen(
                     successMessage?.let { Text(it, color = NeonGreen, fontSize = 13.sp) }
                     Button(
                         onClick = {
+                            val names = categories.map { categoryDisplayName(it) }
+                            val hasDuplicateCategories = names
+                                .map { it.trim().lowercase(Locale.ROOT) }
+                                .distinct()
+                                .size != names.size
                             if (name.isBlank() || venue.isBlank() || description.isBlank() ||
-                                categories.isEmpty() || categories.any { it.name.isBlank() }
+                                categories.isEmpty() || categories.any { it.name.isBlank() } ||
+                                hasDuplicateCategories
                             ) {
-                                errorMessage = "Completa el nombre, la sede, descripción y cada categoría."
+                                errorMessage = if (hasDuplicateCategories) {
+                                    "No puedes registrar dos veces la misma categoría."
+                                } else {
+                                    "Completa el nombre, la sede, descripción y cada categoría."
+                                }
                                 successMessage = null
                             } else {
                                 val updatedAcademy = academy.copy(
@@ -597,11 +826,30 @@ private fun AcademyDetailScreen(
                                     shieldUrl = shieldUrl,
                                     crestUri = shieldUrl,
                                     categories = categories.map { category ->
+                                        val existingCategory =
+                                            academy.categories.firstOrNull { it.id == category.id }
                                         AcademyCategory(
                                             id = category.id.ifBlank { "cat_${UUID.randomUUID()}" },
-                                            name = category.name.trim(),
-                                            coachId = category.coachId,
-                                            coachName = category.coachName.trim()
+                                            name = categoryDisplayName(category),
+                                            coachId = categoryCoachIds[category.id]?.firstOrNull()
+                                                ?: existingCategory?.assignedCoachIds?.firstOrNull(),
+                                            coachName = categoryCoachIds[category.id]
+                                                ?.firstOrNull()
+                                                ?.let { coachId ->
+                                                    coaches.firstOrNull { it.uid == coachId }
+                                                        ?.let { "${it.names} ${it.lastNames}".trim() }
+                                                }
+                                                ?: existingCategory?.assignedCoachNames?.firstOrNull().orEmpty(),
+                                            coachIds = categoryCoachIds[category.id]
+                                                ?.toList()
+                                                ?: existingCategory?.assignedCoachIds.orEmpty(),
+                                            coachNames = categoryCoachIds[category.id]
+                                                ?.mapNotNull { coachId ->
+                                                    coaches.firstOrNull { it.uid == coachId }?.let {
+                                                        "${it.names} ${it.lastNames}".trim()
+                                                    }
+                                                }
+                                                ?: existingCategory?.assignedCoachNames.orEmpty()
                                         )
                                     }
                                 )
@@ -616,10 +864,13 @@ private fun AcademyDetailScreen(
                                         errorMessage = "Firebase no pudo actualizar la academia: ${error.message}"
                                     } catch (error: IllegalStateException) {
                                         errorMessage = "No se pudo actualizar la academia: ${error.message}"
+                                    } catch (error: IllegalArgumentException) {
+                                        errorMessage = error.message ?: "Revisa las categorías del club."
                                     } finally {
                                         isSaving = false
                                     }
                                 }
+
                             }
                         },
                         enabled = !isSaving,
@@ -636,9 +887,41 @@ private fun AcademyDetailScreen(
                     Text(academy.name, color = TextWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text("Sede principal: ${academy.mainVenue}", color = TextMuted)
                     if (academy.description.isNotBlank()) Text(academy.description, color = TextMuted)
-                    academy.categories.forEach { category ->
-                        Text("${category.name} • DT: ${category.coachName}", color = TextWhite)
+                    academy.categories.sortedByCategoryName().forEach { category ->
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(category.name, color = TextWhite, fontWeight = FontWeight.SemiBold)
+                            if (category.assignedCoachNames.isEmpty()) {
+                                Text("DT: Sin asignar", color = TextMuted, fontSize = 13.sp)
+                            } else {
+                                category.assignedCoachNames.forEach { coachName ->
+                                    Text("DT: $coachName", color = TextMuted, fontSize = 13.sp)
+                                }
+                            }
+                        }
                     }
+                }
+            }
+            coachAssignmentCategoryId?.let { categoryId ->
+                val category = categories.firstOrNull { it.id == categoryId }
+                if (category != null) {
+                    val academyForDialog = academy.copy(
+                        categories = academy.categories.filterNot { it.id == categoryId } +
+                            AcademyCategory(
+                                id = category.id,
+                                name = categoryDisplayName(category),
+                                coachIds = categoryCoachIds[categoryId].orEmpty().toList()
+                            )
+                    )
+                    CoachCategoryAssignmentDialog(
+                        academy = academyForDialog,
+                        categoryId = categoryId,
+                        coaches = coaches,
+                        onDismiss = { coachAssignmentCategoryId = null },
+                        onAdd = { selectedIds ->
+                            categoryCoachIds = categoryCoachIds + (categoryId to selectedIds)
+                            coachAssignmentCategoryId = null
+                        }
+                    )
                 }
             }
         }
@@ -726,24 +1009,33 @@ private fun CreateAcademyDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "Categorías y directores técnicos",
+                        "Categorías",
                         modifier = Modifier.weight(1f),
                         color = TextWhite,
                         fontWeight = FontWeight.SemiBold,
                     )
                     TextButton(
-                        onClick = { categories.add(CategoryDraft()) },
+                        onClick = {
+                            categories.add(CategoryDraft())
+                            formError = null
+                        },
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp),
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, tint = NeonGreen)
                         Text("Agregar", color = NeonGreen)
                     }
                 }
+                Text(
+                    "Escribe el identificador después de «Sub-». No se permiten categorías repetidas.",
+                    color = TextMuted,
+                    fontSize = 12.sp
+                )
 
                 categories.forEachIndexed { index, category ->
                     CategoryInput(
                         category = category,
                         canRemove = categories.size > 1,
+                        assignedCoachNames = emptyList(),
                         onCategoryChange = { categories[index] = it },
                         onRemove = { categories.removeAt(index) },
                     )
@@ -760,17 +1052,21 @@ private fun CreateAcademyDialog(
                     val completeCategories = categories.mapIndexed { index, category ->
                         AcademyCategory(
                             id = "cat_${UUID.randomUUID()}_$index",
-                            name = category.name.trim(),
-                            coachName = category.coachName.trim()
+                            name = categoryDisplayName(category)
                         )
                     }
+                    val hasDuplicateCategories = completeCategories
+                        .map { it.name.trim().lowercase(Locale.ROOT) }
+                        .distinct()
+                        .size != completeCategories.size
                     val hasValidInput =
                         name.isNotBlank() &&
                             venue.isNotBlank() &&
                             description.isNotBlank() &&
                             crestUri.isNotBlank() &&
                             completeCategories.isNotEmpty() &&
-                            completeCategories.all { it.name.isNotBlank() }
+                            completeCategories.all { it.name.removePrefixIgnoreCase("Sub-").isNotBlank() } &&
+                            !hasDuplicateCategories
                     if (hasValidInput) {
                         val selectedImage = Uri.parse(crestUri)
                         coroutineScope.launch {
@@ -792,13 +1088,18 @@ private fun CreateAcademyDialog(
                                 formError = "Firebase no guardó la academia: ${error.message}"
                             } catch (error: IllegalStateException) {
                                 formError = "Firebase no está inicializado: ${error.message}"
+                            } catch (error: IllegalArgumentException) {
+                                formError = error.message ?: "Revisa las categorías de la academia."
                             } finally {
                                 isSaving = false
                             }
                         }
                     } else {
-                        formError =
-                            "Completa los datos, selecciona el escudo y asigna nombre a cada categoría."
+                        formError = if (hasDuplicateCategories) {
+                            "No puedes registrar dos veces la misma categoría."
+                        } else {
+                            "Completa los datos, selecciona el escudo e ingresa cada categoría."
+                        }
                     }
                 },
                 enabled = !isSaving,
@@ -822,6 +1123,8 @@ private fun CreateAcademyDialog(
 private fun CategoryInput(
     category: CategoryDraft,
     canRemove: Boolean,
+    assignedCoachNames: List<String> = emptyList(),
+    onAddCoach: (() -> Unit)? = null,
     onCategoryChange: (CategoryDraft) -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -833,23 +1136,68 @@ private fun CategoryInput(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Sub-",
+                color = TextWhite,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(end = 4.dp)
+            )
             OutlinedTextField(
-                value = category.name,
-                onValueChange = { onCategoryChange(category.copy(name = it)) },
+                value = categorySuffix(category.name),
+                onValueChange = { onCategoryChange(category.copy(name = categorySuffix(it))) },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
-                label = { Text("Categoría") },
+                label = { Text("Número o identificador") },
+                placeholder = { Text("Ej. 10") },
                 colors = academyTextFieldColors(),
             )
+            if (onAddCoach != null) {
+                TextButton(
+                    onClick = onAddCoach,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        horizontal = 4.dp,
+                        vertical = 0.dp
+                    )
+                ) {
+                    Icon(
+                        Icons.Default.PersonAdd,
+                        contentDescription = "Añadir entrenador a ${categoryDisplayName(category)}",
+                        tint = NeonGreen,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        "Add DT",
+                        color = NeonGreen,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+        }
+        if (onAddCoach != null) {
+            if (assignedCoachNames.isEmpty()) {
+                Text("Sin entrenadores", color = TextMuted, fontSize = 11.sp)
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    assignedCoachNames.forEach { coachName ->
+                        Text(
+                            "• $coachName",
+                            color = TextWhite,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             if (canRemove) {
                 TextButton(onClick = onRemove) { Text("Quitar", color = TextMuted) }
             }
         }
-        AcademyInput(
-            value = category.coachName,
-            onValueChange = { onCategoryChange(category.copy(coachName = it)) },
-            label = "Director técnico (opcional)"
-        )
     }
 }
 

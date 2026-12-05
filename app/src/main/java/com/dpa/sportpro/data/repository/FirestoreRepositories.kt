@@ -6,6 +6,9 @@ import com.dpa.sportpro.data.model.MatchEvent
 import com.dpa.sportpro.data.model.MatchRecord
 import com.dpa.sportpro.data.model.PlayerTechnicalProfile
 import com.dpa.sportpro.data.model.RegisteredPlayer
+import com.dpa.sportpro.data.model.UserProfile
+import com.dpa.sportpro.data.model.sortedByCategoryName
+import com.dpa.sportpro.model.UserRole
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Source
@@ -20,6 +23,7 @@ class FirestoreAcademyService(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
     suspend fun saveAcademy(academy: Academy) {
+        validateUniqueCategories(academy)
         val academyData = mapOf(
             "id" to academy.id,
             "name" to academy.name,
@@ -29,12 +33,14 @@ class FirestoreAcademyService(
             "venue" to academy.mainVenue,
             "description" to academy.description,
             "createdAtMillis" to System.currentTimeMillis(),
-            "categories" to academy.categories.map {
+            "categories" to academy.categories.sortedByCategoryName().map {
                 mapOf(
                     "id" to it.id,
                     "name" to it.name,
-                    "coachId" to (it.coachId ?: ""),
-                    "coachName" to it.coachName
+                    "coachId" to it.assignedCoachIds.firstOrNull().orEmpty(),
+                    "coachName" to it.assignedCoachNames.firstOrNull().orEmpty(),
+                    "coachIds" to it.assignedCoachIds,
+                    "coachNames" to it.assignedCoachNames
                 )
             }
         )
@@ -42,6 +48,7 @@ class FirestoreAcademyService(
     }
 
     suspend fun updateAcademy(academy: Academy) {
+        validateUniqueCategories(academy)
         val academyData = mapOf(
             "id" to academy.id,
             "name" to academy.name,
@@ -50,12 +57,14 @@ class FirestoreAcademyService(
             "mainVenue" to academy.mainVenue,
             "venue" to academy.mainVenue,
             "description" to academy.description,
-            "categories" to academy.categories.map {
+            "categories" to academy.categories.sortedByCategoryName().map {
                 mapOf(
                     "id" to it.id,
                     "name" to it.name,
-                    "coachId" to (it.coachId ?: ""),
-                    "coachName" to it.coachName
+                    "coachId" to it.assignedCoachIds.firstOrNull().orEmpty(),
+                    "coachName" to it.assignedCoachNames.firstOrNull().orEmpty(),
+                    "coachIds" to it.assignedCoachIds,
+                    "coachNames" to it.assignedCoachNames
                 )
             }
         )
@@ -63,6 +72,260 @@ class FirestoreAcademyService(
             .document(academy.id)
             .set(academyData, SetOptions.merge())
             .await()
+    }
+
+    fun listenToCoaches(
+        onChange: (List<UserProfile>) -> Unit,
+        onError: (String) -> Unit
+    ): ListenerRegistration =
+        firestore.collection("users")
+            .whereEqualTo("role", UserRole.COACH.code)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onError("No se pudieron cargar los entrenadores desde Firebase: ${error.message}")
+                } else if (snapshot != null) {
+                    onChange(
+                        snapshot.documents.map { document ->
+                            UserProfile(
+                                uid = document.id,
+                                email = document.getString("email").orEmpty(),
+                                names = document.getString("names").orEmpty(),
+                                lastNames = document.getString("lastNames").orEmpty(),
+                                role = UserRole.COACH,
+                                isActive = document.getBoolean("isActive") ?: true,
+                                isVerified = document.getBoolean("isVerified") ?: false,
+                                academyId = document.getString("academyId").orEmpty(),
+                                academyName = document.getString("academyName").orEmpty()
+                            )
+                        }.filter { it.isActive }
+                    )
+                }
+            }
+
+    suspend fun saveCategoryCoachAssignments(
+        academyId: String,
+        categoryCoachIds: Map<String, Set<String>>,
+    ) {
+        require(academyId.isNotBlank()) { "No se seleccionó un club válido." }
+        require(categoryCoachIds.keys.none(String::isBlank)) {
+            "La selección contiene una categoría no válida."
+        }
+        require(categoryCoachIds.values.flatten().none(String::isBlank)) {
+            "La selección contiene un entrenador no válido."
+        }
+        val selectedCoachIds = categoryCoachIds.values.flatten().toSet()
+        val coachReferences = selectedCoachIds.associateWith { coachId ->
+            firestore.collection("users").document(coachId)
+        }
+        val academyReferences = firestore.collection("academies").get().await()
+            .documents
+            .map { it.reference }
+
+        firestore.runTransaction { transaction ->
+            val academySnapshots = academyReferences.map(transaction::get)
+            val target = academySnapshots.firstOrNull { it.id == academyId }
+            require(target != null) { "No se encontró el club seleccionado." }
+            val targetCategories = (target.get("categories") as? List<*>).orEmpty()
+            val availableCategoryIds = targetCategories.mapNotNull { item ->
+                (item as? Map<*, *>)?.get("id") as? String
+            }.toSet()
+            require(categoryCoachIds.keys.all { it in availableCategoryIds }) {
+                "Una o más categorías ya no pertenecen a este club."
+            }
+
+            val coachSnapshots = coachReferences.mapValues { (_, reference) ->
+                transaction.get(reference)
+            }
+            val coachDetails = coachSnapshots.mapValues { (coachId, snapshot) ->
+                require(snapshot.exists() &&
+                    snapshot.getString("role") == UserRole.COACH.code
+                ) { "El entrenador seleccionado ya no es válido." }
+                val name = listOf(
+                    snapshot.getString("names").orEmpty(),
+                    snapshot.getString("lastNames").orEmpty()
+                ).filter(String::isNotBlank).joinToString(" ")
+                require(name.isNotBlank()) { "Un entrenador seleccionado no tiene un nombre válido." }
+                val registeredAcademyId = snapshot.getString("academyId").orEmpty()
+                val registeredAcademyName = snapshot.getString("academyName").orEmpty()
+                require(
+                    registeredAcademyId == academyId ||
+                        (registeredAcademyId.isBlank() &&
+                            registeredAcademyName.equals(target.getString("name"), ignoreCase = true))
+                ) {
+                    "Solo puedes asignar entrenadores registrados para ${target.getString("name").orEmpty()}."
+                }
+                CoachAssignmentData(
+                    name = name,
+                    academyId = registeredAcademyId
+                )
+            }
+            val previousCoachNamesByAcademy = coachDetails
+                .filterValues { it.academyId != academyId }
+                .entries
+                .groupBy({ it.value.academyId }, { it.value.name })
+
+            academySnapshots.forEach { academySnapshot ->
+                val oldCategories = (academySnapshot.get("categories") as? List<*>).orEmpty()
+                var changed = false
+                val updatedCategories = oldCategories.mapNotNull { item ->
+                    val data = item as? Map<*, *> ?: return@mapNotNull null
+                    val categoryId = data["id"] as? String ?: return@mapNotNull null
+                    val currentlyAssignedIds = (
+                        (data["coachIds"] as? List<*>)?.filterIsInstance<String>().orEmpty() +
+                            listOfNotNull((data["coachId"] as? String)?.takeIf(String::isNotBlank))
+                        ).distinct()
+                    val currentlyAssignedNames = (
+                        (data["coachNames"] as? List<*>)?.filterIsInstance<String>().orEmpty() +
+                            listOfNotNull((data["coachName"] as? String)?.takeIf(String::isNotBlank))
+                        ).distinct()
+
+                    val assignedIds = if (academySnapshot.id == academyId) {
+                        categoryCoachIds[categoryId].orEmpty().toList()
+                    } else {
+                        currentlyAssignedIds.filterNot { coachId ->
+                            coachDetails[coachId]?.academyId?.let { it != academyId } == true
+                        }
+                    }
+                    val assignedNames = if (academySnapshot.id == academyId) {
+                        assignedIds.mapNotNull { coachDetails[it]?.name }
+                    } else {
+                        currentlyAssignedNames.filterNot { name ->
+                            previousCoachNamesByAcademy[academySnapshot.id]
+                                .orEmpty()
+                                .any { it.equals(name, ignoreCase = true) }
+                        }
+                    }
+                    val updated = data.toMutableMap()
+                    updated["coachIds"] = assignedIds
+                    updated["coachNames"] = assignedNames
+                    updated["coachId"] = assignedIds.firstOrNull().orEmpty()
+                    updated["coachName"] = assignedNames.firstOrNull().orEmpty()
+                    if (updated != data) changed = true
+                    updated
+                }
+                if (changed) {
+                    transaction.update(academySnapshot.reference, "categories", updatedCategories)
+                }
+            }
+
+            selectedCoachIds.forEach { coachId ->
+                transaction.update(
+                    coachReferences.getValue(coachId),
+                    mapOf(
+                        "academyId" to academyId,
+                        "academyName" to (target.getString("name") ?: "")
+                    )
+                )
+            }
+        }.await()
+    }
+
+    suspend fun updateCoachProfileAndCategories(
+        coachId: String,
+        names: String,
+        lastNames: String,
+        academyId: String,
+        categoryIds: Set<String>,
+    ) {
+        require(names.isNotBlank()) { "Ingresa los nombres del entrenador." }
+        require(lastNames.isNotBlank()) { "Ingresa los apellidos del entrenador." }
+        require(academyId.isNotBlank()) { "Selecciona el club del entrenador." }
+        require(categoryIds.none(String::isBlank)) { "La selección contiene una categoría no válida." }
+
+        val coachReference = firestore.collection("users").document(coachId)
+        val academyReferences = firestore.collection("academies").get().await()
+            .documents
+            .map { it.reference }
+
+        firestore.runTransaction { transaction ->
+            val academySnapshots = academyReferences.map(transaction::get)
+            val coachSnapshot = transaction.get(coachReference)
+            require(coachSnapshot.exists() &&
+                coachSnapshot.getString("role") == UserRole.COACH.code
+            ) { "El usuario seleccionado ya no es un entrenador válido." }
+            val target = academySnapshots.firstOrNull { it.id == academyId }
+            require(target != null) { "No se encontró el club seleccionado." }
+            val targetCategories = (target.get("categories") as? List<*>).orEmpty()
+            val availableCategoryIds = targetCategories.mapNotNull { item ->
+                (item as? Map<*, *>)?.get("id") as? String
+            }.toSet()
+            require(categoryIds.all { it in availableCategoryIds }) {
+                "Una o más categorías ya no pertenecen a este club."
+            }
+
+            val previousName = listOf(
+                coachSnapshot.getString("names").orEmpty(),
+                coachSnapshot.getString("lastNames").orEmpty()
+            ).filter(String::isNotBlank).joinToString(" ")
+            val previousAcademyId = coachSnapshot.getString("academyId").orEmpty()
+            val updatedName = "$names $lastNames".trim()
+
+            academySnapshots.forEach { academySnapshot ->
+                val oldCategories = (academySnapshot.get("categories") as? List<*>).orEmpty()
+                var changed = false
+                val updatedCategories = oldCategories.mapNotNull { item ->
+                    val data = item as? Map<*, *> ?: return@mapNotNull null
+                    val categoryId = data["id"] as? String ?: return@mapNotNull null
+                    val ids = (
+                        (data["coachIds"] as? List<*>)?.filterIsInstance<String>().orEmpty() +
+                            listOfNotNull((data["coachId"] as? String)?.takeIf(String::isNotBlank))
+                        ).distinct()
+                    val namesList = (
+                        (data["coachNames"] as? List<*>)?.filterIsInstance<String>().orEmpty() +
+                            listOfNotNull((data["coachName"] as? String)?.takeIf(String::isNotBlank))
+                        ).distinct()
+                    val wasAssignedByLegacyName = previousAcademyId == academySnapshot.id &&
+                        namesList.any { it.equals(previousName, ignoreCase = true) }
+                    val assignedIds = when {
+                        academySnapshot.id == academyId && categoryId in categoryIds ->
+                            (ids + coachId).distinct()
+                        else -> ids.filterNot { it == coachId }
+                    }
+                    val assignedNames = when {
+                        academySnapshot.id == academyId && categoryId in categoryIds ->
+                            (namesList.filterNot { it.equals(previousName, ignoreCase = true) } +
+                                updatedName).distinct()
+                        else -> namesList.filterNot {
+                            it.equals(previousName, ignoreCase = true) &&
+                                (coachId in ids || wasAssignedByLegacyName)
+                        }
+                    }
+                    val updated = data.toMutableMap()
+                    updated["coachIds"] = assignedIds
+                    updated["coachNames"] = assignedNames
+                    updated["coachId"] = assignedIds.firstOrNull().orEmpty()
+                    updated["coachName"] = assignedNames.firstOrNull().orEmpty()
+                    if (updated != data) changed = true
+                    updated
+                }
+                if (changed) {
+                    transaction.update(academySnapshot.reference, "categories", updatedCategories)
+                }
+            }
+
+            transaction.update(
+                coachReference,
+                mapOf(
+                    "names" to names.trim(),
+                    "lastNames" to lastNames.trim(),
+                    "academyId" to academyId,
+                    "academyName" to target.getString("name").orEmpty()
+                )
+            )
+        }.await()
+    }
+
+    private data class CoachAssignmentData(
+        val name: String,
+        val academyId: String,
+    )
+
+    private fun validateUniqueCategories(academy: Academy) {
+        val names = academy.categories.map { it.name.trim() }
+        require(names.none(String::isBlank)) { "Cada categoría debe tener un nombre." }
+        require(names.map { it.lowercase(Locale.ROOT) }.distinct().size == names.size) {
+            "No se puede registrar la misma categoría más de una vez en el club."
+        }
     }
 
     fun listenToAcademies(
@@ -98,7 +361,15 @@ class FirestoreAcademyService(
                     id = data["id"] as? String ?: "",
                     name = categoryName,
                     coachId = (data["coachId"] as? String)?.takeIf(String::isNotBlank),
-                    coachName = data["coachName"] as? String ?: ""
+                    coachName = data["coachName"] as? String ?: "",
+                    coachIds = (data["coachIds"] as? List<*>)
+                        .orEmpty()
+                        .filterIsInstance<String>()
+                        .filter(String::isNotBlank),
+                    coachNames = (data["coachNames"] as? List<*>)
+                        .orEmpty()
+                        .filterIsInstance<String>()
+                        .filter(String::isNotBlank)
                 )
             }
         return Academy(
@@ -113,7 +384,7 @@ class FirestoreAcademyService(
             mainVenue = document.getString("mainVenue")
                 ?: document.getString("venue").orEmpty(),
             description = document.getString("description").orEmpty(),
-            categories = categories
+            categories = categories.sortedByCategoryName()
         )
     }
 }

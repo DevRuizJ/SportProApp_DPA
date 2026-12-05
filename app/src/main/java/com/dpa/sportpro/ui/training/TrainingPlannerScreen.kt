@@ -59,8 +59,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dpa.sportpro.data.model.AcademyCategory
 import com.dpa.sportpro.data.model.TrainingExercise
+import com.dpa.sportpro.data.model.sortedByCategoryName
 import com.dpa.sportpro.data.model.TrainingSession
 import com.dpa.sportpro.data.repository.AcademyRepository
 import com.dpa.sportpro.data.repository.TrainingSessionRepository
@@ -72,20 +72,12 @@ import com.dpa.sportpro.ui.theme.InputBorder
 import com.dpa.sportpro.ui.theme.NeonGreen
 import com.dpa.sportpro.ui.theme.TextMuted
 import com.dpa.sportpro.ui.theme.TextWhite
+import com.google.firebase.auth.FirebaseAuth
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
 private val exerciseIntensities = listOf("Baja", "Media", "Alta")
-private val fallbackCategories =
-    listOf(
-        AcademyCategory("Sub-10", "Carlos Gómez"),
-        AcademyCategory("Sub-12", "Carlos Gómez"),
-        AcademyCategory("Sub-15", "Carlos Gómez"),
-        AcademyCategory("Sub-17", "Carlos Gómez"),
-        AcademyCategory("Primera", "Carlos Gómez"),
-    )
-
 @Composable
 fun TrainingPlannerScreen(viewerRole: UserRole, viewerName: String, onBackClick: () -> Unit) {
     if (viewerRole != UserRole.COACH) {
@@ -106,23 +98,28 @@ fun TrainingPlannerScreen(viewerRole: UserRole, viewerName: String, onBackClick:
     val sessionRepository =
         remember(context) { TrainingSessionRepository(context.applicationContext) }
     val academyRepository = remember(context) { AcademyRepository.getInstance(context.applicationContext) }
+    val viewerId = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
     val coachCategories =
-        remember(academyRepository.academies, viewerName) {
+        remember(academyRepository.academies, viewerId, viewerName) {
             academyRepository.academies
                 .flatMap { academy ->
                     academy.categories.filter {
-                        it.coachName.equals(viewerName.trim(), ignoreCase = true)
+                        viewerId in it.assignedCoachIds ||
+                            (it.assignedCoachIds.isEmpty() &&
+                                it.coachName.equals(viewerName.trim(), ignoreCase = true))
                     }
                 }
                 .distinctBy { it.name.lowercase(Locale.ROOT) }
-                .ifEmpty { fallbackCategories }
+                .sortedByCategoryName()
         }
-    val categoryOptions = coachCategories.map { "${it.name} (${it.coachName})" }
+    val categoryOptions = coachCategories.map { it.name }
 
     var selectedDate by remember { mutableStateOf(todayAsString()) }
     var startTime by remember { mutableStateOf("16:00") }
     var venue by remember { mutableStateOf("") }
-    var category by remember(categoryOptions) { mutableStateOf(categoryOptions.first()) }
+    var category by remember(categoryOptions) {
+        mutableStateOf(categoryOptions.firstOrNull().orEmpty())
+    }
     var objective by remember { mutableStateOf("") }
     var formError by remember { mutableStateOf<String?>(null) }
     var showExerciseDialog by remember { mutableStateOf(false) }
@@ -406,13 +403,24 @@ private fun CategoryPicker(
             OutlinedTextField(
                 value = selected,
                 onValueChange = {},
-                modifier = Modifier.fillMaxWidth().clickable { expanded = true },
+                modifier = Modifier.fillMaxWidth().clickable(enabled = options.isNotEmpty()) {
+                    expanded = true
+                },
                 readOnly = true,
                 singleLine = true,
+                placeholder = {
+                    if (options.isEmpty()) {
+                        Text("Sin categorías asignadas", color = TextMuted)
+                    }
+                },
                 shape = RoundedCornerShape(15.dp),
                 colors = plannerFieldColors(),
             )
-            Box(Modifier.matchParentSize().clickable { expanded = true })
+            Box(
+                Modifier.matchParentSize().clickable(enabled = options.isNotEmpty()) {
+                    expanded = true
+                }
+            )
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { option ->
                     DropdownMenuItem(
@@ -424,6 +432,14 @@ private fun CategoryPicker(
                     )
                 }
             }
+        }
+        if (options.isEmpty()) {
+            Text(
+                "Solicita al administrador que te asigne una o varias categorías.",
+                color = TextMuted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 5.dp)
+            )
         }
     }
 }

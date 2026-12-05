@@ -22,5 +22,8 @@ data class AcademyUiState(
     val availableCoaches: List<UserProfile> = emptyList(),
     val selectedAcademyForCategory: Academy? = null,
     val showAddCategoryDialog: Boolean = false,
+    val selectedAcademyForCoachAssignment: Academy? = null,
+    val selectedCoachCategoryIds: Set<String> = emptySet(),
+    val showCoachAssignmentDialog: Boolean = false,
     val successMessage: String? = null
 )

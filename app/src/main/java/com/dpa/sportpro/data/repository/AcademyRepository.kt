@@ -4,6 +4,7 @@ import android.content.Context
 import com.dpa.sportpro.data.model.Academy
 import com.dpa.sportpro.data.model.AcademyCategory
 import com.dpa.sportpro.data.model.UserProfile
+import com.dpa.sportpro.data.model.sortedByCategoryName
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +16,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 class AcademyRepository(context: Context? = null) {
 
     private val _academiesState = MutableStateFlow<List<Academy>>(emptyList())
+    private val _availableCoachesState = MutableStateFlow<List<UserProfile>>(emptyList())
     private val _loadError = MutableStateFlow<String?>(null)
     private val _isLoading = MutableStateFlow(true)
     private val firestoreService = FirestoreAcademyService()
@@ -30,8 +32,13 @@ class AcademyRepository(context: Context? = null) {
             _isLoading.value = false
         }
     )
+    private val coachListenerRegistration = firestoreService.listenToCoaches(
+        onChange = { _availableCoachesState.value = it },
+        onError = { _loadError.value = it }
+    )
 
     val academiesState: StateFlow<List<Academy>> = _academiesState.asStateFlow()
+    val availableCoachesState: StateFlow<List<UserProfile>> = _availableCoachesState.asStateFlow()
     val loadError: StateFlow<String?> = _loadError.asStateFlow()
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
@@ -39,7 +46,7 @@ class AcademyRepository(context: Context? = null) {
         get() = _academiesState.value
 
     fun replaceAll(academies: List<Academy>) {
-        _academiesState.value = academies
+        _academiesState.value = academies.map(::withSortedCategories)
     }
 
     suspend fun refreshFromServer() {
@@ -99,19 +106,19 @@ class AcademyRepository(context: Context? = null) {
         )
 
         _academiesState.update { current ->
-            current + newAcademy
+            current + withSortedCategories(newAcademy)
         }
     }
 
     fun addAcademy(academy: Academy) {
         _academiesState.update { current ->
-            current + academy
+            current + withSortedCategories(academy)
         }
     }
 
     fun replaceAcademy(academy: Academy) {
         _academiesState.update { current ->
-            current.map { if (it.id == academy.id) academy else it }
+            current.map { if (it.id == academy.id) withSortedCategories(academy) else it }
         }
     }
 
@@ -130,7 +137,9 @@ class AcademyRepository(context: Context? = null) {
                         coachId = coachId,
                         coachName = coachName ?: ""
                     )
-                    academy.copy(categories = academy.categories + newCategory)
+                    academy.copy(
+                        categories = (academy.categories + newCategory).sortedByCategoryName()
+                    )
                 } else {
                     academy
                 }
@@ -138,7 +147,10 @@ class AcademyRepository(context: Context? = null) {
         }
     }
 
-    fun getAvailableCoaches(): List<UserProfile> = emptyList()
+    fun getAvailableCoaches(): List<UserProfile> = _availableCoachesState.value
+
+    private fun withSortedCategories(academy: Academy): Academy =
+        academy.copy(categories = academy.categories.sortedByCategoryName())
 
     companion object {
         @Volatile

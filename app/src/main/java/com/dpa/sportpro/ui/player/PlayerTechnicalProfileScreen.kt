@@ -163,9 +163,15 @@ fun PlayerTechnicalProfileScreen(
 
             val isAssignedCoach = viewerRole == UserRole.COACH &&
                     academyRepository.academies.any { academy ->
+                        val belongsToPlayerAcademy = academy.id == activeProfile.academyId ||
+                            (activeProfile.academyId.isBlank() &&
+                                academy.name.equals(activeProfile.academyName, ignoreCase = true))
                         academy.categories.any { category ->
-                            category.name.equals(activeProfile.category, ignoreCase = true) &&
-                                    category.coachName.equals(viewerName.trim(), ignoreCase = true)
+                            belongsToPlayerAcademy &&
+                                category.name.equals(activeProfile.category, ignoreCase = true) &&
+                                (viewerId in category.assignedCoachIds ||
+                                    (category.assignedCoachIds.isEmpty() &&
+                                        category.coachName.equals(viewerName.trim(), ignoreCase = true)))
                         }
                     }
 
@@ -351,11 +357,13 @@ private fun AdminPlayerRosterScreen(
     var selectedPlayerId by remember { mutableStateOf<String?>(null) }
     var selectedAcademyId by remember { mutableStateOf("") }
     var selectedCategoryId by remember { mutableStateOf("") }
+    var searchQuery by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val selectedPlayer = players.firstOrNull { it.id == selectedPlayerId }
     val selectedAcademy = academies.firstOrNull { it.id == selectedAcademyId }
     val availableCategories = selectedAcademy?.categories.orEmpty()
+    val selectedCategory = availableCategories.firstOrNull { it.id == selectedCategoryId }
     val filteredPlayers = players.filter { player ->
         val belongsToAcademy = player.academyId == selectedAcademyId ||
             (player.academyId.isBlank() &&
@@ -365,7 +373,10 @@ private fun AdminPlayerRosterScreen(
             .firstOrNull { it.id == selectedCategoryId }
             ?.name
             ?.equals(playerCategory, ignoreCase = true) == true
-        belongsToAcademy && belongsToCategory
+        val matchesSearch = searchQuery.isBlank() ||
+            player.fullName.contains(searchQuery.trim(), ignoreCase = true) ||
+            player.toTechnicalProfile().primaryPosition.contains(searchQuery.trim(), ignoreCase = true)
+        belongsToAcademy && belongsToCategory && matchesSearch
     }.sortedBy { it.fullName.lowercase(Locale.ROOT) }
 
     if (selectedPlayer != null) {
@@ -473,6 +484,13 @@ private fun AdminPlayerRosterScreen(
                     }
                 )
             }
+            Spacer(modifier = Modifier.height(14.dp))
+            SportProInputField(
+                label = "Buscar jugador",
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = "Buscar por nombre o posición..."
+            )
             Spacer(modifier = Modifier.height(16.dp))
             when {
                 errorMessage != null -> Text(
@@ -498,70 +516,63 @@ private fun AdminPlayerRosterScreen(
                     color = TextMuted
                 )
                 else -> {
+                    Text(
+                        "Jugadores del plantel (${filteredPlayers.size})",
+                        color = TextMuted,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
                     filteredPlayers.forEach { player ->
-                                    Card(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(bottom = 10.dp),
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = CardBackground
-                                        ),
-                                        onClick = { selectedPlayerId = player.id }
-                                    ) {
-                                        val profile = player.technicalProfile
-                                            ?: player.toTechnicalProfile()
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(14.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            ProfileAvatar(
-                                                photoUri = profile.profilePhotoUri,
-                                                size = 64
-                                            )
-                                            Column(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .padding(start = 14.dp),
-                                                verticalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
-                                                Text(
-                                                    profile.fullName.ifBlank { player.fullName.ifBlank { "Jugador" } },
-                                                    color = TextWhite,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 16.sp
-                                                )
-                                                Text(
-                                                    "Edad: ${calculatePlayerAge(profile.dateOfBirth.ifBlank { player.dateOfBirthIso })}",
-                                                    color = NeonGreen,
-                                                    fontSize = 13.sp
-                                                )
-                                                Text(
-                                                    "Posición: ${profile.primaryPosition.ifBlank { "Sin registrar" }}",
-                                                    color = TextMuted,
-                                                    fontSize = 13.sp
-                                                )
-                                                Text(
-                                                    "Altura: ${if (profile.heightMeters > 0) String.format(Locale.US, "%.2f m", profile.heightMeters) else "Sin registrar"}",
-                                                    color = TextMuted,
-                                                    fontSize = 13.sp
-                                                )
-                                                Text(
-                                                    "Peso: ${if (profile.weightKilograms > 0) String.format(Locale.US, "%.1f kg", profile.weightKilograms) else "Sin registrar"}",
-                                                    color = TextMuted,
-                                                    fontSize = 13.sp
-                                                )
-                                                Text(
-                                                    "Pierna hábil: ${profile.dominantFoot.ifBlank { "Sin registrar" }}",
-                                                    color = TextMuted,
-                                                    fontSize = 13.sp
-                                                )
-                                            }
-                                        }
+                        val profile = player.technicalProfile ?: player.toTechnicalProfile()
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                                .clickable { selectedPlayerId = player.id },
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = CardBackground)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ProfileAvatar(photoUri = profile.profilePhotoUri, size = 60)
+                                Column(
+                                    modifier = Modifier.weight(1f).padding(start = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        profile.fullName.ifBlank { player.fullName.ifBlank { "Jugador" } },
+                                        color = TextWhite,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "${profile.primaryPosition.ifBlank { "Sin posición" }}  •  ${profile.category.ifBlank { selectedCategory?.name.orEmpty() }}",
+                                        color = NeonGreen,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        "Estatura: ${if (profile.heightMeters > 0) String.format(Locale.US, "%.2f m", profile.heightMeters) else "Sin registrar"}  •  Peso: ${if (profile.weightKilograms > 0) String.format(Locale.US, "%.1f kg", profile.weightKilograms) else "Sin registrar"}",
+                                        color = TextMuted,
+                                        fontSize = 12.sp
+                                    )
+                                    Text(
+                                        "Edad: ${calculatePlayerAge(profile.dateOfBirth.ifBlank { player.dateOfBirthIso })}",
+                                        color = TextMuted,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Ver ficha",
+                                    tint = NeonGreen,
+                                    modifier = Modifier.size(24.dp)
+                                )
                             }
                         }
+                    }
                 }
             }
         }

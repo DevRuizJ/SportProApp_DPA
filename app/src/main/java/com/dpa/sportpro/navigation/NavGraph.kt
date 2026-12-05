@@ -44,6 +44,7 @@ import com.dpa.sportpro.ui.academy.AcademiesScreen
 import com.dpa.sportpro.ui.announcements.AnnouncementsScreen
 import com.dpa.sportpro.ui.attendance.AttendanceScreen
 import com.dpa.sportpro.ui.chronicle.MatchChronicleScreen
+import com.dpa.sportpro.ui.coach.CoachTechnicalProfilesScreen
 import com.dpa.sportpro.ui.convocation.ConvocationScreen
 import com.dpa.sportpro.ui.events.EventCatalogScreen
 import com.dpa.sportpro.ui.family.FamilyLinksScreen
@@ -84,6 +85,7 @@ fun SportProNavGraph(
             currentRoute == Screen.Tryouts.route -> "tryouts"
             currentRoute == Screen.Moderation.route -> "moderation"
             currentRoute == Screen.Academies.route -> "academies"
+            currentRoute == Screen.CoachProfiles.route -> "coach-profiles"
             currentRoute == Screen.PlayerProfile.route -> "player-profile"
             currentRoute == Screen.FamilyLinks.route -> "family-links"
             currentRoute == Screen.TrainingPlanner.route -> "training"
@@ -114,6 +116,7 @@ fun SportProNavGraph(
                 }
             }
             "academies" -> navController.navigate(Screen.Academies.route)
+            "coach-profiles" -> navController.navigate(Screen.CoachProfiles.route)
             "player-profile" ->
                 navController.navigate(
                     Screen.PlayerProfile.createRoute(role.code, user.uid, user.names)
@@ -272,6 +275,14 @@ fun SportProNavGraph(
                 onBackClick = { navController.popBackStack() },
                 canManage = activeUser?.role == UserRole.ADMIN
             )
+        }
+
+        composable(route = Screen.CoachProfiles.route) {
+            if (activeUser?.role == UserRole.ADMIN) {
+                CoachTechnicalProfilesScreen(onBackClick = { navController.popBackStack() })
+            } else {
+                navController.popBackStack()
+            }
         }
 
         composable(

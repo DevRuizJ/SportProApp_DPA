@@ -34,9 +34,13 @@ class AcademyViewModel(
                 _uiState.update {
                     it.copy(
                         academies = academyList,
-                        availableCoaches = repository.getAvailableCoaches()
                     )
                 }
+            }
+        }
+        viewModelScope.launch {
+            repository.availableCoachesState.collect { coaches ->
+                _uiState.update { it.copy(availableCoaches = coaches) }
             }
         }
     }
@@ -163,7 +167,119 @@ class AcademyViewModel(
     }
 
     fun onCoachSelected(coach: UserProfile) {
-        _uiState.update { it.copy(selectedCoach = coach) }
+        _uiState.update { state ->
+            val academy = state.selectedAcademyForCoachAssignment
+            val coachName = "${coach.names} ${coach.lastNames}".trim()
+            state.copy(
+                selectedCoach = coach,
+                selectedCoachCategoryIds = academy?.categories
+                    ?.filter {
+                        coach.uid in it.assignedCoachIds ||
+                            (it.assignedCoachIds.isEmpty() &&
+                                coach.academyId == academy.id &&
+                                it.coachName.equals(coachName, ignoreCase = true))
+                    }
+                    ?.map { it.id }
+                    ?.toSet()
+                    .orEmpty()
+            )
+        }
+    }
+
+    fun openCoachAssignmentDialog(academy: Academy) {
+        _uiState.update {
+            it.copy(
+                selectedAcademyForCoachAssignment = academy,
+                selectedCoach = null,
+                selectedCoachCategoryIds = emptySet(),
+                showCoachAssignmentDialog = true,
+                categoryError = null
+            )
+        }
+    }
+
+    fun closeCoachAssignmentDialog() {
+        _uiState.update {
+            it.copy(
+                showCoachAssignmentDialog = false,
+                selectedAcademyForCoachAssignment = null,
+                selectedCoach = null,
+                selectedCoachCategoryIds = emptySet(),
+                categoryError = null
+            )
+        }
+    }
+
+    fun toggleCoachCategory(categoryId: String) {
+        _uiState.update { state ->
+            val selected = state.selectedCoachCategoryIds
+            state.copy(
+                selectedCoachCategoryIds = if (categoryId in selected) {
+                    selected - categoryId
+                } else {
+                    selected + categoryId
+                },
+                categoryError = null
+            )
+        }
+    }
+
+    fun assignCoachToCategories() {
+        val state = _uiState.value
+        if (state.isSaving) return
+        val academy = state.selectedAcademyForCoachAssignment ?: return
+        val coach = state.selectedCoach ?: run {
+            _uiState.update { it.copy(categoryError = "Selecciona un entrenador.") }
+            return
+        }
+        if (state.selectedCoachCategoryIds.isEmpty()) {
+            _uiState.update { it.copy(categoryError = "Selecciona al menos una categoría.") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, errorMessage = null, categoryError = null) }
+            try {
+                val assignments = academy.categories.associate { category ->
+                    val current = category.assignedCoachIds.toSet()
+                    category.id to if (category.id in state.selectedCoachCategoryIds) {
+                        current + coach.uid
+                    } else {
+                        current - coach.uid
+                    }
+                }
+                firestoreAcademyService.saveCategoryCoachAssignments(
+                    academyId = academy.id,
+                    categoryCoachIds = assignments
+                )
+                _uiState.update {
+                    it.copy(
+                        showCoachAssignmentDialog = false,
+                        isSaving = false,
+                        selectedAcademyForCoachAssignment = null,
+                        successMessage = "Entrenador asignado a ${state.selectedCoachCategoryIds.size} categoría(s) de ${academy.name}."
+                    )
+                }
+            } catch (error: FirebaseFirestoreException) {
+                _uiState.update {
+                    it.copy(
+                        isSaving = false,
+                        errorMessage = "Firebase no pudo guardar las asignaciones: ${error.message}"
+                    )
+                }
+            } catch (error: IllegalArgumentException) {
+                _uiState.update {
+                    it.copy(isSaving = false, categoryError = error.message)
+                }
+            } catch (error: IllegalStateException) {
+                _uiState.update {
+                    it.copy(
+                        isSaving = false,
+                        errorMessage = "No se pudieron guardar las asignaciones: ${error.message}"
+                    )
+                }
+            }
+        }
     }
 
     fun addCategoryToAcademy() {
@@ -181,8 +297,8 @@ class AcademyViewModel(
             categories = updatedAcademy.categories + AcademyCategory(
                 id = "cat_${System.currentTimeMillis()}",
                 name = state.newCategoryName,
-                coachId = state.selectedCoach?.uid,
-                coachName = state.selectedCoach?.let { "${it.names} ${it.lastNames}" }.orEmpty()
+                coachId = null,
+                coachName = ""
             )
         )
 

@@ -72,6 +72,11 @@ class FirebaseRegistrationRepository(
                 "Selecciona la categoría a la que pertenece el jugador."
             }
         }
+        if (role == UserRole.COACH) {
+            require(academyId.isNotBlank() && academyName.isNotBlank()) {
+                "Selecciona el club al que perteneces como entrenador."
+            }
+        }
         if (role == UserRole.PLAYER && isMinor) {
             require(
                 guardianName.isNotBlank() && guardianEmail.isNotBlank() &&
@@ -96,8 +101,12 @@ class FirebaseRegistrationRepository(
             "lastNames" to lastNames,
             "role" to role.code,
             "roleName" to role.displayName,
-            "academyId" to academyId.takeIf { role == UserRole.PLAYER }.orEmpty(),
-            "academyName" to academyName.trim().takeIf { role == UserRole.PLAYER }.orEmpty(),
+            "academyId" to academyId.takeIf {
+                role == UserRole.PLAYER || role == UserRole.COACH
+            }.orEmpty(),
+            "academyName" to academyName.trim().takeIf {
+                role == UserRole.PLAYER || role == UserRole.COACH
+            }.orEmpty(),
             "categoryId" to categoryId.takeIf { role == UserRole.PLAYER }.orEmpty(),
             "category" to categoryName.trim().takeIf { role == UserRole.PLAYER }.orEmpty(),
             "birthDate" to birthDate,

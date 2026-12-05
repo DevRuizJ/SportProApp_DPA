@@ -175,7 +175,7 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
                     KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
             )
 
-            if (uiState.selectedRole == UserRole.PLAYER) {
+            if (uiState.selectedRole == UserRole.PLAYER || uiState.selectedRole == UserRole.COACH) {
                 Spacer(modifier = Modifier.height(16.dp))
                 AcademySelector(
                     academies = academies,
@@ -185,18 +185,27 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
                         viewModel.onAcademySelected(it.id, it.name)
                     }
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                val selectedAcademy = academies.firstOrNull {
-                    it.id == uiState.selectedAcademyId
-                }
-                RegistrationCategorySelector(
-                    categories = selectedAcademy?.categories.orEmpty(),
-                    selectedCategoryId = uiState.selectedCategoryId,
-                    errorMessage = uiState.categoryError,
-                    onCategorySelected = { category ->
-                        viewModel.onCategorySelected(category.id, category.name)
+                if (uiState.selectedRole == UserRole.PLAYER) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val selectedAcademy = academies.firstOrNull {
+                        it.id == uiState.selectedAcademyId
                     }
-                )
+                    RegistrationCategorySelector(
+                        categories = selectedAcademy?.categories.orEmpty(),
+                        selectedCategoryId = uiState.selectedCategoryId,
+                        errorMessage = uiState.categoryError,
+                        onCategorySelected = { category ->
+                            viewModel.onCategorySelected(category.id, category.name)
+                        }
+                    )
+                } else {
+                    Text(
+                        text = "El administrador asignará una o varias categorías después del registro.",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 6.dp, start = 4.dp)
+                    )
+                }
                 if (isLoadingAcademies && academies.isEmpty()) {
                     Text(
                         text = "Cargando clubes registrados...",

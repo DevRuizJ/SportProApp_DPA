@@ -92,6 +92,8 @@ class AuthRepositoryImpl : AuthRepository {
                             lastNames = userData["lastNames"] as? String ?: "",
                             role = role,
                             isVerified = userData["isVerified"] as? Boolean ?: false,
+                            academyId = userData["academyId"] as? String ?: "",
+                            academyName = userData["academyName"] as? String ?: "",
                         )
                     )
                 }

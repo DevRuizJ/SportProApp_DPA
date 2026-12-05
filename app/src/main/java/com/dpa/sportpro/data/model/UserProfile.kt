@@ -10,4 +10,6 @@ data class UserProfile(
     val role: UserRole,
     val isActive: Boolean = true,
     val isVerified: Boolean = false,
+    val academyId: String = "",
+    val academyName: String = "",
 )

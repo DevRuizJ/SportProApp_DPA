@@ -28,6 +28,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dpa.sportpro.ui.components.SportProInputField
+import com.dpa.sportpro.data.model.sortedByCategoryName
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
 import com.dpa.sportpro.ui.theme.InputBorder
@@ -248,23 +251,41 @@ fun AcademyScreen(
                                 }
                             }
 
-                            Button(
-                                onClick = { viewModel.openAddCategoryDialog(academy) },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen.copy(alpha = 0.2f))
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Agregar Categoría",
-                                    tint = NeonGreen,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = " Categoría",
-                                    color = NeonGreen,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Button(
+                                    onClick = { viewModel.openAddCategoryDialog(academy) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = NeonGreen.copy(alpha = 0.2f)
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Agregar Categoría",
+                                        tint = NeonGreen,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = " Categoría",
+                                        color = NeonGreen,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Button(
+                                    onClick = { viewModel.openCoachAssignmentDialog(academy) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = NeonGreen.copy(alpha = 0.2f)
+                                    )
+                                ) {
+                                    Text(
+                                        text = "Asignar DT",
+                                        color = NeonGreen,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
 
@@ -278,7 +299,7 @@ fun AcademyScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
 
-                            academy.categories.forEach { category ->
+                            academy.categories.sortedByCategoryName().forEach { category ->
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -316,8 +337,9 @@ fun AcademyScreen(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Text(
-                                                text = category.coachName ?: "Sin DT Asignado",
-                                                color = if (category.coachName != null) NeonGreen else TextMuted,
+                                                text = category.assignedCoachNames.joinToString()
+                                                    .ifBlank { "Sin DT asignado" },
+                                                color = if (category.assignedCoachNames.isNotEmpty()) NeonGreen else TextMuted,
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 modifier = Modifier.padding(start = 4.dp)
@@ -358,52 +380,10 @@ fun AcademyScreen(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Text(
-                        text = "Asignar Director Técnico (DT)",
+                        text = "Guarda la categoría y luego usa «Asignar DT» para seleccionar un entrenador y asignarle una o varias categorías del club.",
                         color = TextMuted,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(bottom = 6.dp)
+                        fontSize = 13.sp
                     )
-
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .background(DarkBackground, RoundedCornerShape(12.dp))
-                                .border(1.dp, InputBorder, RoundedCornerShape(12.dp))
-                                .clickable { isCoachDropdownExpanded = true }
-                                .padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Text(
-                                text = uiState.selectedCoach?.let { "${it.names} ${it.lastNames}" } ?: "Seleccionar DT...",
-                                color = if (uiState.selectedCoach != null) TextWhite else TextPlaceholder,
-                                fontSize = 14.sp
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = isCoachDropdownExpanded,
-                            onDismissRequest = { isCoachDropdownExpanded = false },
-                            modifier = Modifier.background(CardBackground)
-                        ) {
-                            uiState.availableCoaches.forEach { coach ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "${coach.names} ${coach.lastNames} (${coach.email})",
-                                            color = TextWhite
-                                        )
-                                    },
-                                    onClick = {
-                                        viewModel.onCoachSelected(coach)
-                                        isCoachDropdownExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
                 }
             },
             confirmButton = {
@@ -413,7 +393,7 @@ fun AcademyScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = NeonGreen)
                 ) {
                 Text(
-                    if (uiState.isSaving) "Guardando..." else "Asignar Categoría",
+                    if (uiState.isSaving) "Guardando..." else "Guardar Categoría",
                     color = DarkBackground,
                     fontWeight = FontWeight.Bold
                 )
@@ -421,6 +401,184 @@ fun AcademyScreen(
             },
             dismissButton = {
                 TextButton(onClick = { viewModel.closeAddCategoryDialog() }) {
+                    Text("Cancelar", color = TextMuted)
+                }
+            }
+        )
+    }
+
+    if (uiState.showCoachAssignmentDialog) {
+        var coachDropdownExpanded by remember { mutableStateOf(false) }
+        val targetAcademy = uiState.selectedAcademyForCoachAssignment
+        val selectedCoach = uiState.selectedCoach
+        AlertDialog(
+            onDismissRequest = {
+                if (!uiState.isSaving) viewModel.closeCoachAssignmentDialog()
+            },
+            containerColor = CardBackground,
+            title = {
+                Text(
+                    text = "Asignar entrenador",
+                    color = TextWhite,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Club: ${targetAcademy?.name.orEmpty()}",
+                        color = TextMuted,
+                        fontSize = 13.sp
+                    )
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .background(DarkBackground, RoundedCornerShape(12.dp))
+                                .border(1.dp, InputBorder, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    if (uiState.availableCoaches.isNotEmpty()) {
+                                        coachDropdownExpanded = true
+                                    }
+                                }
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = selectedCoach?.let {
+                                    "${it.names} ${it.lastNames}"
+                                } ?: if (uiState.availableCoaches.isEmpty()) {
+                                    "No hay entrenadores registrados"
+                                } else {
+                                    "Seleccionar entrenador..."
+                                },
+                                color = if (selectedCoach != null) TextWhite else TextPlaceholder,
+                                fontSize = 14.sp
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = coachDropdownExpanded,
+                            onDismissRequest = { coachDropdownExpanded = false },
+                            modifier = Modifier.background(CardBackground)
+                        ) {
+                            uiState.availableCoaches.forEach { coach ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                "${coach.names} ${coach.lastNames}",
+                                                color = TextWhite
+                                            )
+                                            Text(
+                                                if (coach.academyName.isBlank()) {
+                                                    coach.email
+                                                } else {
+                                                    "${coach.academyName} · ${coach.email}"
+                                                },
+                                                color = TextMuted,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        viewModel.onCoachSelected(coach)
+                                        coachDropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (selectedCoach != null &&
+                        selectedCoach.academyId.isNotBlank() &&
+                        selectedCoach.academyId != targetAcademy?.id
+                    ) {
+                        Text(
+                            "Este entrenador será trasladado desde ${selectedCoach.academyName.ifBlank { "otro club" }}. Sus asignaciones anteriores se limpiarán.",
+                            color = NeonGreen,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    Text(
+                        "Selecciona todas las categorías que impartirá:",
+                        color = TextMuted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    targetAcademy?.categories.orEmpty().forEach { category ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = selectedCoach != null) {
+                                    viewModel.toggleCoachCategory(category.id)
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = category.id in uiState.selectedCoachCategoryIds,
+                                onCheckedChange = {
+                                    viewModel.toggleCoachCategory(category.id)
+                                },
+                                enabled = selectedCoach != null,
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = NeonGreen,
+                                    uncheckedColor = TextMuted,
+                                    checkmarkColor = DarkBackground
+                                )
+                            )
+                            Column {
+                                Text(category.name, color = TextWhite, fontSize = 14.sp)
+                                if (category.assignedCoachNames.isNotEmpty() &&
+                                    selectedCoach?.uid !in category.assignedCoachIds
+                                ) {
+                                    Text(
+                                        "Actualmente: ${category.assignedCoachNames.joinToString()}",
+                                        color = TextMuted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (targetAcademy?.categories.isNullOrEmpty()) {
+                        Text(
+                            "Primero registra las categorías de este club.",
+                            color = TextMuted,
+                            fontSize = 13.sp
+                        )
+                    }
+                    uiState.categoryError?.let {
+                        Text(it, color = com.dpa.sportpro.ui.theme.ErrorRed, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.assignCoachToCategories() },
+                    enabled = !uiState.isSaving &&
+                        selectedCoach != null &&
+                        uiState.selectedCoachCategoryIds.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen)
+                ) {
+                    Text(
+                        if (uiState.isSaving) "Guardando..." else "Guardar asignación",
+                        color = DarkBackground,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.closeCoachAssignmentDialog() },
+                    enabled = !uiState.isSaving
+                ) {
                     Text("Cancelar", color = TextMuted)
                 }
             }

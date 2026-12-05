@@ -996,7 +996,7 @@ private fun SimulatedPaymentDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = NeonGreen)
             ) {
                 Text(
-                    if (isProcessing) "Procesando..." else "Simular pago",
+                    if (isProcessing) "Procesando..." else "Confirmación de Pago",
                     color = DarkBackground,
                     fontWeight = FontWeight.Bold
                 )
