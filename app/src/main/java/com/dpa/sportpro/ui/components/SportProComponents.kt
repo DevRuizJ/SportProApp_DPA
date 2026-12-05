@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,6 +76,7 @@ fun SportProInputField(
     isPassword: Boolean = false,
     isPasswordVisible: Boolean = false,
     onTogglePasswordVisibility: (() -> Unit)? = null,
+    trailingText: String? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -98,18 +100,30 @@ fun SportProInputField(
                 if (isPassword && !isPasswordVisible) PasswordVisualTransformation()
                 else VisualTransformation.None,
             trailingIcon =
-                if (isPassword && onTogglePasswordVisibility != null) {
+                if (trailingText != null || (isPassword && onTogglePasswordVisibility != null)) {
                     {
-                        IconButton(onClick = onTogglePasswordVisibility) {
-                            Icon(
-                                imageVector =
-                                    if (isPasswordVisible) Icons.Default.Visibility
-                                    else Icons.Default.VisibilityOff,
-                                contentDescription =
-                                    if (isPasswordVisible) "Ocultar contraseña"
-                                    else "Mostrar contraseña",
-                                tint = TextMuted,
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            trailingText?.let { suffix ->
+                                Text(
+                                    text = suffix,
+                                    color = TextMuted,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(end = 10.dp),
+                                )
+                            }
+                            if (isPassword && onTogglePasswordVisibility != null) {
+                                IconButton(onClick = onTogglePasswordVisibility) {
+                                    Icon(
+                                        imageVector =
+                                            if (isPasswordVisible) Icons.Default.Visibility
+                                            else Icons.Default.VisibilityOff,
+                                        contentDescription =
+                                            if (isPasswordVisible) "Ocultar contraseña"
+                                            else "Mostrar contraseña",
+                                        tint = TextMuted,
+                                    )
+                                }
+                            }
                         }
                     }
                 } else null,

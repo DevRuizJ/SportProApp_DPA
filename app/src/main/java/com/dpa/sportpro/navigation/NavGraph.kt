@@ -431,7 +431,9 @@ fun SportProNavGraph(
         }
 
         composable(route = Screen.MatchEvents.route) {
-            com.dpa.sportpro.ui.matchevents.MatchEventsScreen()
+            com.dpa.sportpro.ui.matchevents.MatchEventsScreen(
+                operatorUserId = activeUser?.uid.orEmpty()
+            )
         }
 
         composable(route = Screen.MatchLiveFeed.route) {

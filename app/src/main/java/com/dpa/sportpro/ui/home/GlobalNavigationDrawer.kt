@@ -211,6 +211,7 @@ fun drawerOptions(role: UserRole): List<DrawerMenuOption> {
                 )
             UserRole.ADMIN ->
                 listOf(
+                    option("live-feed", "Marcador y eventos", "Consulta el marcador y los eventos del partido en vivo.", Icons.Default.SportsSoccer),
                     option("moderation", "Moderación de contenido", "Revisa reportes y protege la comunidad.", Icons.Default.Security),
                     option("academies", "Configuración de Equipos", "Gestiona academias, categorías y directores técnicos.", Icons.Default.Settings),
                     option("player-profile", "Ficha Técnica de Jugadores", "Consulta datos deportivos y evolución física.", Icons.Default.Person),

@@ -6,6 +6,7 @@ import com.dpa.sportpro.data.model.EventType
 import com.dpa.sportpro.data.model.MatchEvent
 import com.dpa.sportpro.data.model.MatchEventStatus
 import com.dpa.sportpro.data.model.MatchStatus
+import com.dpa.sportpro.data.model.currentElapsedSeconds
 import com.dpa.sportpro.data.repository.MatchEventsRepository
 import com.dpa.sportpro.data.repository.MatchEventsRepositoryImpl
 import com.dpa.sportpro.data.repository.FirestoreMatchEventService
@@ -16,6 +17,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class MatchEventsViewModel(
     private val repository: MatchEventsRepository = MatchEventsRepositoryImpl.getInstance(),
@@ -24,6 +27,7 @@ class MatchEventsViewModel(
 
     private val _uiState = MutableStateFlow(MatchEventsUiState())
     val uiState: StateFlow<MatchEventsUiState> = _uiState.asStateFlow()
+    private val persistenceMutex = Mutex()
 
     init {
         viewModelScope.launch {
@@ -50,23 +54,45 @@ class MatchEventsViewModel(
 
         viewModelScope.launch {
             repository.currentMatch.collect { match ->
-                if (match != null) {
-                    _uiState.update {
-                        it.copy(
+                _uiState.update { state ->
+                    if (match == null) {
+                        state.copy(
+                            homeTeamName = "",
+                            awayTeamName = "",
+                            selectedTeamName = "",
+                            homeScore = 0,
+                            awayScore = 0,
+                            timerSeconds = 0,
+                            isTimerRunning = false,
+                            matchStatus = MatchStatus.FINISHED,
+                            hasMatch = false,
+                            events = emptyList(),
+                        )
+                    } else {
+                        state.copy(
                             homeTeamName = match.homeTeamName,
                             awayTeamName = match.awayTeamName,
+                            homeScore = match.events.count {
+                                it.eventType == EventType.GOAL &&
+                                    it.teamName == match.homeTeamName &&
+                                    it.status != MatchEventStatus.ANNULLED
+                            },
+                            awayScore = match.events.count {
+                                it.eventType == EventType.GOAL &&
+                                    it.teamName == match.awayTeamName &&
+                                    it.status != MatchEventStatus.ANNULLED
+                            },
+                            events = match.events,
                             selectedTeamName =
-                                if (
-                                    it.selectedTeamName !in
-                                        listOf(match.homeTeamName, match.awayTeamName)
-                                ) {
+                                if (state.selectedTeamName !in
+                                    listOf(match.homeTeamName, match.awayTeamName)) {
                                     match.homeTeamName
-                                } else {
-                                    it.selectedTeamName
-                                },
+                                } else state.selectedTeamName,
                             matchStatus = match.status,
-                            isTimerRunning =
-                                match.status == MatchStatus.IN_PROGRESS && it.isTimerRunning,
+                            hasMatch = true,
+                            timerSeconds = match.currentElapsedSeconds(),
+                            isTimerRunning = match.status == MatchStatus.IN_PROGRESS &&
+                                match.isTimerRunning,
                         )
                     }
                 }
@@ -84,7 +110,11 @@ class MatchEventsViewModel(
     }
 
     fun toggleTimer() {
-        _uiState.update { it.copy(isTimerRunning = !it.isTimerRunning) }
+        val state = _uiState.value
+        if (!state.hasMatch || state.matchStatus != MatchStatus.IN_PROGRESS) return
+        val isRunning = !state.isTimerRunning
+        repository.updateCurrentTimer(state.timerSeconds, isRunning)
+        persistCurrentMatch(if (isRunning) "Cronómetro reanudado." else "Cronómetro pausado.")
     }
 
     fun toggleExtraTime() {
@@ -287,6 +317,7 @@ class MatchEventsViewModel(
                     isTimerRunning = true,
                     homeScore = 0,
                     awayScore = 0,
+                    hasMatch = true,
                 )
             }
             persistCurrentMatch("Partido creado y guardado en Firebase.")
@@ -294,29 +325,35 @@ class MatchEventsViewModel(
             _uiState.update {
                 it.copy(newMatchError = error.message ?: "Revisa los datos del partido.")
             }
+        } catch (error: IllegalStateException) {
+            _uiState.update {
+                it.copy(newMatchError = error.message ?: "No se pudo iniciar el partido.")
+            }
         }
     }
 
     private fun persistCurrentMatch(successMessage: String) {
-        val match = repository.currentMatch.value ?: return
         viewModelScope.launch {
-            try {
-                firestoreService.saveMatch(match)
-                match.events.forEach { firestoreService.saveMatchEvent(it, match.id) }
-                _uiState.update {
-                    it.copy(cloudSyncError = null, successMessage = successMessage)
-                }
-            } catch (error: FirebaseException) {
-                _uiState.update {
-                    it.copy(
-                        cloudSyncError = "Firebase no pudo guardar los datos del partido: ${error.message}"
-                    )
-                }
-            } catch (error: IllegalStateException) {
-                _uiState.update {
-                    it.copy(
-                        cloudSyncError = "Firebase no esta inicializado: ${error.message}"
-                    )
+            persistenceMutex.withLock {
+                val match = repository.currentMatch.value ?: return@withLock
+                try {
+                    firestoreService.saveMatch(match)
+                    match.events.forEach { firestoreService.saveMatchEvent(it, match.id) }
+                    _uiState.update {
+                        it.copy(cloudSyncError = null, successMessage = successMessage)
+                    }
+                } catch (error: FirebaseException) {
+                    _uiState.update {
+                        it.copy(
+                            cloudSyncError = "Firebase no pudo guardar los datos del partido: ${error.message}"
+                        )
+                    }
+                } catch (error: IllegalStateException) {
+                    _uiState.update {
+                        it.copy(
+                            cloudSyncError = "Firebase no esta inicializado: ${error.message}"
+                        )
+                    }
                 }
             }
         }

@@ -62,7 +62,9 @@ class RegisterViewModel(
     }
 
     fun onEmailChanged(email: String) {
-        _uiState.update { it.copy(email = email, emailError = null) }
+        _uiState.update {
+            it.copy(email = email.toSportProPrefix(), emailError = null)
+        }
     }
 
     fun onAcademySelected(id: String, name: String) {
@@ -118,7 +120,7 @@ class RegisterViewModel(
     }
 
     fun onGuardianEmailChanged(value: String) = _uiState.update {
-        it.copy(guardianEmail = value, contactError = null)
+        it.copy(guardianEmail = value.toSportProPrefix(), contactError = null)
     }
 
     fun onGuardianPhoneChanged(value: String) = _uiState.update {
@@ -181,9 +183,9 @@ class RegisterViewModel(
             if (state.email.isBlank()) {
                 isValid = false
                 "Ingrese un correo electrónico."
-            } else if (!isValidEmail(state.email)) {
+            } else if (!isValidSportProPrefix(state.email)) {
                 isValid = false
-                "Ingrese un correo electrónico válido."
+                "Ingresa un usuario válido para tu correo SportPro."
             } else null
 
         val academyError =
@@ -221,9 +223,9 @@ class RegisterViewModel(
                 "Completa nombre, correo, teléfono y parentesco del apoderado."
             }
             state.selectedRole == UserRole.PLAYER && state.isMinor &&
-                !isValidEmail(state.guardianEmail) -> {
+                !isValidSportProPrefix(state.guardianEmail) -> {
                 isValid = false
-                "Ingresa un correo válido para el apoderado."
+                "Ingresa un usuario válido para el correo SportPro del apoderado."
             }
             state.selectedRole == UserRole.PLAYER && state.isMinor &&
                 state.guardianEmail.trim().equals(state.email.trim(), ignoreCase = true) -> {
@@ -292,7 +294,7 @@ class RegisterViewModel(
             viewModelScope.launch {
                 try {
                     registrationRepository.register(
-                        email = state.email.trim().lowercase(),
+                        email = state.email.toSportProEmail(),
                         password = state.password,
                         names = state.names.trim(),
                         lastNames = state.lastNames.trim(),
@@ -305,7 +307,7 @@ class RegisterViewModel(
                         birthDateMillis = state.birthDateMillis,
                         isMinor = role.requiresBirthDate && state.isMinor,
                         guardianName = state.guardianName,
-                        guardianEmail = state.guardianEmail,
+                        guardianEmail = state.guardianEmail.toSportProEmail(),
                         guardianPhone = state.guardianPhone,
                         guardianRelationship = state.guardianRelationship,
                         adultContactName = state.adultContactName,
@@ -367,6 +369,16 @@ class RegisterViewModel(
     fun dismissRegistrationError() {
         _uiState.update { it.copy(registrationError = null) }
     }
+
+    private fun isValidSportProPrefix(prefix: String): Boolean =
+        prefix.matches("^[A-Za-z0-9._%+-]+$".toRegex()) &&
+            !prefix.startsWith(".") && !prefix.endsWith(".") && ".." !in prefix
+
+    private fun String.toSportProPrefix(): String =
+        substringBefore('@').trim()
+
+    private fun String.toSportProEmail(): String =
+        toSportProPrefix().lowercase(Locale.ROOT) + SPORTPRO_EMAIL_DOMAIN
 
     private fun isValidEmail(email: String): Boolean {
         val emailRegex = "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,6}\$"

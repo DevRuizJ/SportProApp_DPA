@@ -169,8 +169,9 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
                 label = "Correo electrónico",
                 value = uiState.email,
                 onValueChange = viewModel::onEmailChanged,
-                placeholder = "correo@ejemplo.com",
+                placeholder = "Tu usuario",
                 errorMessage = uiState.emailError,
+                trailingText = SPORTPRO_EMAIL_DOMAIN,
                 keyboardOptions =
                     KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
             )
@@ -336,7 +337,8 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
                         label = "Correo de la cuenta del apoderado",
                         value = uiState.guardianEmail,
                         onValueChange = viewModel::onGuardianEmailChanged,
-                        placeholder = "apoderado@correo.com",
+                        placeholder = "Usuario del apoderado",
+                        trailingText = SPORTPRO_EMAIL_DOMAIN,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Email,
                             imeAction = ImeAction.Next

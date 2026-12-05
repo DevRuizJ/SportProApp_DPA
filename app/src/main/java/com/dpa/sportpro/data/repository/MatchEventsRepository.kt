@@ -6,6 +6,7 @@ import com.dpa.sportpro.data.model.MatchEvent
 import com.dpa.sportpro.data.model.MatchEventStatus
 import com.dpa.sportpro.data.model.MatchRecord
 import com.dpa.sportpro.data.model.MatchStatus
+import com.dpa.sportpro.data.model.currentElapsedSeconds
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,7 @@ interface MatchEventsRepository {
     val events: StateFlow<List<MatchEvent>>
     val matches: StateFlow<List<MatchRecord>>
     val currentMatch: StateFlow<MatchRecord?>
+    val cloudReadError: StateFlow<String?>
 
     fun addEvent(event: MatchEvent)
 
@@ -26,6 +28,8 @@ interface MatchEventsRepository {
 
     fun finishCurrentMatch(durationMinutes: Int)
 
+    fun updateCurrentTimer(elapsedSeconds: Int, isRunning: Boolean)
+
     fun startNewMatch(homeTeamName: String, awayTeamName: String, startingPlayers: List<String>)
 }
 
@@ -34,20 +38,27 @@ class MatchEventsRepositoryImpl(context: Context? = null) : MatchEventsRepositor
     private val preferences = context?.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
     private val initialMatches = loadMatches()
     private val _matches = MutableStateFlow(initialMatches)
-    private var currentMatchId =
-        preferences?.getString(CURRENT_MATCH_KEY, null)?.takeIf { id ->
-            initialMatches.any { it.id == id }
-        }
-            ?: initialMatches.lastOrNull { it.status == MatchStatus.IN_PROGRESS }?.id
-            ?: initialMatches.lastOrNull()?.id
+    private var currentMatchId = initialMatches
+        .lastOrNull { it.status == MatchStatus.IN_PROGRESS }?.id
+        ?: initialMatches.lastOrNull()?.id
 
     private val _currentMatch =
         MutableStateFlow(initialMatches.firstOrNull { it.id == currentMatchId })
     private val _events = MutableStateFlow(_currentMatch.value?.events.orEmpty())
+    private val _cloudReadError = MutableStateFlow<String?>(null)
+    private val firestoreService = FirestoreMatchEventService()
+    private val matchListener = firestoreService.listenToMatches(
+        onChange = {
+            _cloudReadError.value = null
+            replaceMatchesFromCloud(it)
+        },
+        onError = { _cloudReadError.value = it },
+    )
 
     override val events: StateFlow<List<MatchEvent>> = _events.asStateFlow()
     override val matches: StateFlow<List<MatchRecord>> = _matches.asStateFlow()
     override val currentMatch: StateFlow<MatchRecord?> = _currentMatch.asStateFlow()
+    override val cloudReadError: StateFlow<String?> = _cloudReadError.asStateFlow()
 
     override fun addEvent(event: MatchEvent) {
         val match = _currentMatch.value ?: error("No hay un partido activo.")
@@ -129,6 +140,24 @@ class MatchEventsRepositoryImpl(context: Context? = null) : MatchEventsRepositor
                 durationMinutes = actualDuration,
                 events = finishedEvents,
                 finishedAtMillis = System.currentTimeMillis(),
+                elapsedSeconds = match.currentElapsedSeconds(),
+                isTimerRunning = false,
+                timerUpdatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+    }
+
+    override fun updateCurrentTimer(elapsedSeconds: Int, isRunning: Boolean) {
+        val match = _currentMatch.value ?: return
+        check(match.status == MatchStatus.IN_PROGRESS) {
+            "El cronómetro solo puede cambiar durante un partido en curso."
+        }
+        require(elapsedSeconds >= 0) { "El tiempo transcurrido no puede ser negativo." }
+        updateCurrentMatch(
+            match.copy(
+                elapsedSeconds = elapsedSeconds,
+                isTimerRunning = isRunning,
+                timerUpdatedAtMillis = System.currentTimeMillis(),
             )
         )
     }
@@ -169,6 +198,9 @@ class MatchEventsRepositoryImpl(context: Context? = null) : MatchEventsRepositor
                         )
                     ),
                 startedAtMillis = System.currentTimeMillis(),
+                elapsedSeconds = 0,
+                isTimerRunning = true,
+                timerUpdatedAtMillis = System.currentTimeMillis(),
             )
         currentMatchId = match.id
         publishMatches(_matches.value + match)
@@ -200,10 +232,21 @@ class MatchEventsRepositoryImpl(context: Context? = null) : MatchEventsRepositor
         persistMatches(updated)
     }
 
+    private fun replaceMatchesFromCloud(cloudMatches: List<MatchRecord>) {
+        currentMatchId = cloudMatches
+            .lastOrNull { it.status == MatchStatus.IN_PROGRESS }?.id
+            ?: cloudMatches.maxByOrNull { it.startedAtMillis }?.id
+        _matches.value = cloudMatches
+        _currentMatch.value = cloudMatches.firstOrNull { it.id == currentMatchId }
+        _events.value = _currentMatch.value?.events.orEmpty()
+        persistMatches(cloudMatches)
+    }
+
     private fun loadMatches(): List<MatchRecord> {
-        val saved = preferences?.getString(MATCHES_KEY, null) ?: return listOf(sampleMatch())
+        val saved = preferences?.getString(MATCHES_KEY, null) ?: return emptyList()
         val json = JSONArray(saved)
         return List(json.length()) { index -> json.getJSONObject(index).toMatchRecord() }
+            .filterNot { it.id == "demo_match_1" }
     }
 
     private fun persistMatches(matches: List<MatchRecord>) {
@@ -249,6 +292,9 @@ class MatchEventsRepositoryImpl(context: Context? = null) : MatchEventsRepositor
             events = eventList,
             startedAtMillis = getLong("startedAtMillis"),
             finishedAtMillis = takeIf { has("finishedAtMillis") }?.getLong("finishedAtMillis"),
+            elapsedSeconds = optInt("elapsedSeconds", getInt("durationMinutes") * 60),
+            isTimerRunning = optBoolean("isTimerRunning", false),
+            timerUpdatedAtMillis = optLong("timerUpdatedAtMillis", getLong("startedAtMillis")),
         )
     }
 
@@ -261,6 +307,9 @@ class MatchEventsRepositoryImpl(context: Context? = null) : MatchEventsRepositor
             .put("durationMinutes", durationMinutes)
             .put("startingPlayers", JSONArray(startingPlayers))
             .put("startedAtMillis", startedAtMillis)
+            .put("elapsedSeconds", elapsedSeconds)
+            .put("isTimerRunning", isTimerRunning)
+            .put("timerUpdatedAtMillis", timerUpdatedAtMillis)
             .apply {
                 finishedAtMillis?.let { put("finishedAtMillis", it) }
                 put(
@@ -285,52 +334,6 @@ class MatchEventsRepositoryImpl(context: Context? = null) : MatchEventsRepositor
                     },
                 )
             }
-
-    private fun sampleMatch() =
-        MatchRecord(
-            id = "demo_match_1",
-            homeTeamName = "SportPro FC",
-            awayTeamName = "Inter Lima",
-            status = MatchStatus.IN_PROGRESS,
-            durationMinutes = 0,
-            startingPlayers = listOf("Mateo Silva", "Thiago Rossi", "Lucas Castro"),
-            events =
-                listOf(
-                    MatchEvent(
-                        id = "evt_1",
-                        minute = 65,
-                        eventType = EventType.GOAL,
-                        teamName = "SportPro FC",
-                        playerName = "Mateo Silva",
-                        assistantPlayerName = "Thiago Rossi",
-                        notes = "Gol de jugada colectiva",
-                    ),
-                    MatchEvent(
-                        id = "evt_2",
-                        minute = 48,
-                        eventType = EventType.YELLOW_CARD,
-                        teamName = "SportPro FC",
-                        playerName = "Lucas Castro",
-                        notes = "Falta táctica en mediocampo",
-                    ),
-                    MatchEvent(
-                        id = "evt_3",
-                        minute = 30,
-                        eventType = EventType.GOAL,
-                        teamName = "Inter Lima",
-                        playerName = "Jugador no identificado",
-                        notes = "Anotación de tiro libre",
-                    ),
-                    MatchEvent(
-                        id = "evt_start",
-                        minute = 0,
-                        eventType = EventType.MATCH_START,
-                        teamName = "SportPro FC",
-                        playerName = "Registro automático",
-                    ),
-                ),
-            startedAtMillis = System.currentTimeMillis(),
-        )
 
     companion object {
         private const val PREFERENCES_NAME = "sportpro_match_events"

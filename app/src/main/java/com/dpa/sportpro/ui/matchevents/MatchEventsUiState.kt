@@ -5,15 +5,16 @@ import com.dpa.sportpro.data.model.MatchEvent
 import com.dpa.sportpro.data.model.MatchStatus
 
 data class MatchEventsUiState(
-    val homeTeamName: String = "SportPro FC",
-    val awayTeamName: String = "Inter Lima",
-    val homeScore: Int = 2,
-    val awayScore: Int = 1,
-    val timerSeconds: Int = 4043,
-    val isTimerRunning: Boolean = true,
+    val homeTeamName: String = "",
+    val awayTeamName: String = "",
+    val homeScore: Int = 0,
+    val awayScore: Int = 0,
+    val timerSeconds: Int = 0,
+    val isTimerRunning: Boolean = false,
     val isExtraTime: Boolean = false,
     val events: List<MatchEvent> = emptyList(),
-    val matchStatus: MatchStatus = MatchStatus.IN_PROGRESS,
+    val matchStatus: MatchStatus = MatchStatus.FINISHED,
+    val hasMatch: Boolean = false,
     val showAddEventDialog: Boolean = false,
     val selectedEventType: EventType = EventType.GOAL,
     val eventMinuteText: String = "67",

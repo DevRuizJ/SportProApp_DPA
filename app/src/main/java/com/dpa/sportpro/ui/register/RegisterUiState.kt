@@ -2,6 +2,8 @@ package com.dpa.sportpro.ui.register
 
 import com.dpa.sportpro.model.UserRole
 
+const val SPORTPRO_EMAIL_DOMAIN = "@sportpro.com"
+
 data class RegisterUiState(
     val selectedRole: UserRole? = UserRole.PLAYER,
     val names: String = "",

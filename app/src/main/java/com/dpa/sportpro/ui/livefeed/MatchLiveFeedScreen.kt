@@ -66,6 +66,7 @@ fun MatchLiveFeedScreen(
     val context = LocalContext.current
     val matchRepository = remember { MatchEventsRepositoryImpl.getInstance() }
     val currentMatch by matchRepository.currentMatch.collectAsState()
+    val cloudReadError by matchRepository.cloudReadError.collectAsState()
     val chronicleRepository = remember(context) { MatchChronicleRepository.getInstance(context) }
     val chronicles by chronicleRepository.chronicles.collectAsState()
     val publishedChronicle =
@@ -95,7 +96,36 @@ fun MatchLiveFeedScreen(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+            cloudReadError?.let { message ->
+                Text(message, color = ErrorRed, fontSize = 13.sp)
+                Spacer(modifier = Modifier.height(8.dp))
+            }
 
+            if (!uiState.hasMatch) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardBackground),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "No hay un partido en vivo",
+                            color = TextWhite,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "Cuando el entrenador inicie un partido, el marcador y sus eventos aparecerán aquí.",
+                            color = TextMuted,
+                            fontSize = 14.sp,
+                        )
+                    }
+                }
+            } else {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -268,6 +298,7 @@ fun MatchLiveFeedScreen(
                                 modifier = Modifier.padding(top = 4.dp),
                             )
                         }
+                    }
                     }
                 }
             }

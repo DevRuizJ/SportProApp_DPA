@@ -15,7 +15,16 @@ data class MatchRecord(
     val events: List<MatchEvent>,
     val startedAtMillis: Long,
     val finishedAtMillis: Long? = null,
+    val elapsedSeconds: Int = durationMinutes * 60,
+    val isTimerRunning: Boolean = false,
+    val timerUpdatedAtMillis: Long = startedAtMillis,
 )
+
+fun MatchRecord.currentElapsedSeconds(nowMillis: Long = System.currentTimeMillis()): Int =
+    (elapsedSeconds +
+        if (isTimerRunning) ((nowMillis - timerUpdatedAtMillis).coerceAtLeast(0L) / 1000).toInt()
+        else 0)
+        .coerceAtLeast(0)
 
 data class PlayerTournamentStatistics(
     val teamName: String,

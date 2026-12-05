@@ -2,8 +2,11 @@ package com.dpa.sportpro.data.repository
 
 import com.dpa.sportpro.data.model.Academy
 import com.dpa.sportpro.data.model.AcademyCategory
+import com.dpa.sportpro.data.model.EventType
 import com.dpa.sportpro.data.model.MatchEvent
+import com.dpa.sportpro.data.model.MatchEventStatus
 import com.dpa.sportpro.data.model.MatchRecord
+import com.dpa.sportpro.data.model.MatchStatus
 import com.dpa.sportpro.data.model.PlayerTechnicalProfile
 import com.dpa.sportpro.data.model.RegisteredPlayer
 import com.dpa.sportpro.data.model.UserProfile
@@ -597,6 +600,25 @@ class FirestorePlayerService(
 class FirestoreMatchEventService(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
+    fun listenToMatches(
+        onChange: (List<MatchRecord>) -> Unit,
+        onError: (String) -> Unit,
+    ): ListenerRegistration =
+        firestore.collection("matches")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onError("No se pudieron cargar los partidos desde Firebase: ${error.message}")
+                } else if (snapshot != null) {
+                    onChange(
+                        snapshot.documents.mapNotNull { document ->
+                            if (document.id == "demo_match_1") return@mapNotNull null
+                            val data = document.data ?: return@mapNotNull null
+                            data.toMatchRecord(document.id)
+                        }.sortedBy { it.startedAtMillis }
+                    )
+                }
+            }
+
     suspend fun saveMatchEvent(event: MatchEvent, matchId: String) {
         val eventData = event.toFirestoreData() + ("matchId" to matchId)
         firestore.collection("match_events").document(event.id).set(eventData).await()
@@ -612,9 +634,70 @@ class FirestoreMatchEventService(
             "startingPlayers" to match.startingPlayers,
             "startedAtMillis" to match.startedAtMillis,
             "finishedAtMillis" to match.finishedAtMillis,
-            "events" to match.events.map { it.toFirestoreData() }
+            "events" to match.events.map { it.toFirestoreData() },
+            "elapsedSeconds" to match.elapsedSeconds,
+            "isTimerRunning" to match.isTimerRunning,
+            "timerUpdatedAtMillis" to match.timerUpdatedAtMillis,
         )
         firestore.collection("matches").document(match.id).set(matchData).await()
+    }
+
+    private fun Map<String, Any?>.toMatchRecord(documentId: String): MatchRecord? {
+        val homeTeamName = this["homeTeamName"] as? String ?: return null
+        val awayTeamName = this["awayTeamName"] as? String ?: return null
+        val statusName = this["status"] as? String ?: return null
+        val status = MatchStatus.entries.firstOrNull { it.name == statusName } ?: return null
+        val startedAtMillis = (this["startedAtMillis"] as? Number)?.toLong() ?: return null
+        val durationMinutes = (this["durationMinutes"] as? Number)?.toInt() ?: 0
+        val events = (this["events"] as? List<*>)
+            .orEmpty()
+            .mapNotNull { value ->
+                val data = value as? Map<*, *> ?: return@mapNotNull null
+                val id = data["id"] as? String ?: return@mapNotNull null
+                val eventTypeName = data["eventType"] as? String ?: return@mapNotNull null
+                val eventType = EventType.entries.firstOrNull { it.name == eventTypeName }
+                    ?: return@mapNotNull null
+                val eventStatusName = data["status"] as? String
+                val eventStatus = MatchEventStatus.entries
+                    .firstOrNull { it.name == eventStatusName }
+                    ?: MatchEventStatus.ACTIVE
+                MatchEvent(
+                    id = id,
+                    minute = (data["minute"] as? Number)?.toInt() ?: 0,
+                    eventType = eventType,
+                    teamName = data["teamName"] as? String ?: "",
+                    playerName = data["playerName"] as? String ?: "Jugador no identificado",
+                    assistantPlayerName = (data["assistantPlayerName"] as? String)
+                        ?.takeIf(String::isNotBlank),
+                    notes = data["notes"] as? String ?: "",
+                    status = eventStatus,
+                    modifiedByUserId = (data["modifiedByUserId"] as? String)
+                        ?.takeIf(String::isNotBlank),
+                    modifiedAtMillis = (data["modifiedAtMillis"] as? Number)?.toLong()
+                        ?.takeIf { it > 0 },
+                    correctionReason = (data["correctionReason"] as? String)
+                        ?.takeIf(String::isNotBlank),
+                )
+            }
+        return MatchRecord(
+            id = this["id"] as? String ?: documentId,
+            homeTeamName = homeTeamName,
+            awayTeamName = awayTeamName,
+            status = status,
+            durationMinutes = durationMinutes,
+            startingPlayers = (this["startingPlayers"] as? List<*>)
+                .orEmpty()
+                .filterIsInstance<String>(),
+            events = events.sortedByDescending { it.minute },
+            startedAtMillis = startedAtMillis,
+            finishedAtMillis = (this["finishedAtMillis"] as? Number)?.toLong()
+                ?.takeIf { it > 0 },
+            elapsedSeconds = (this["elapsedSeconds"] as? Number)?.toInt()
+                ?: durationMinutes * 60,
+            isTimerRunning = this["isTimerRunning"] as? Boolean ?: false,
+            timerUpdatedAtMillis = (this["timerUpdatedAtMillis"] as? Number)?.toLong()
+                ?: startedAtMillis,
+        )
     }
 
     private fun MatchEvent.toFirestoreData(): Map<String, Any> = mapOf(

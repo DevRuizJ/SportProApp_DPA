@@ -52,6 +52,7 @@ import com.dpa.sportpro.data.model.EventType
 import com.dpa.sportpro.data.model.MatchEvent
 import com.dpa.sportpro.data.model.MatchEventStatus
 import com.dpa.sportpro.data.model.MatchStatus
+import com.dpa.sportpro.data.repository.MatchEventsRepositoryImpl
 import com.dpa.sportpro.ui.components.SportProInputField
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
@@ -66,6 +67,10 @@ fun MatchEventsScreen(
     operatorUserId: String = "dt_operator_1",
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val matchRepository = androidx.compose.runtime.remember {
+        MatchEventsRepositoryImpl.getInstance()
+    }
+    val cloudReadError by matchRepository.cloudReadError.collectAsState()
 
     Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
         Column(
@@ -74,6 +79,42 @@ fun MatchEventsScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 24.dp)
         ) {
+            cloudReadError?.let { message ->
+                Text(message, color = ErrorRed, fontSize = 13.sp)
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+            if (!uiState.hasMatch) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardBackground),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            "No hay un partido activo",
+                            color = TextWhite,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "Crea un partido para iniciar el cronómetro y registrar sus eventos en vivo.",
+                            color = TextMuted,
+                            fontSize = 14.sp,
+                        )
+                        Button(
+                            onClick = viewModel::openNewMatchDialog,
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("Iniciar partido", color = DarkBackground, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            } else {
             Spacer(modifier = Modifier.height(8.dp))
 
             Card(
@@ -93,7 +134,11 @@ fun MatchEventsScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(modifier = Modifier.size(10.dp).background(ErrorRed, CircleShape))
                             Text(
-                                text = " EN VIVO",
+                                text = if (uiState.matchStatus == MatchStatus.IN_PROGRESS) {
+                                    " EN VIVO"
+                                } else {
+                                    " FINALIZADO"
+                                },
                                 color = ErrorRed,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
@@ -253,6 +298,27 @@ fun MatchEventsScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     QuickEventButton(
+                        title = "Penal",
+                        icon = Icons.Default.Flag,
+                        onClick = { viewModel.openQuickAddEventDialog(EventType.PENALTY) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuickEventButton(
+                        title = "Fuera de juego",
+                        icon = Icons.Default.Flag,
+                        onClick = { viewModel.openQuickAddEventDialog(EventType.OFFSIDE) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    QuickEventButton(
                         title = "T. Roja",
                         icon = Icons.Default.Warning,
                         onClick = { viewModel.openQuickAddEventDialog(EventType.RED_CARD) },
@@ -322,6 +388,7 @@ fun MatchEventsScreen(
                     onEditClick = { viewModel.openCorrectionDialog(event, isAnnul = false) },
                     onAnnulClick = { viewModel.openCorrectionDialog(event, isAnnul = true) },
                 )
+            }
             }
         }
     }
@@ -507,59 +574,6 @@ fun MatchEventsScreen(
                     )
                 }
 
-                if (uiState.showNewMatchDialog) {
-                    AlertDialog(
-                        onDismissRequest = viewModel::closeNewMatchDialog,
-                        containerColor = CardBackground,
-                        title = {
-                            Text("Nuevo partido", color = NeonGreen, fontWeight = FontWeight.Bold)
-                        },
-                        text = {
-                            Column {
-                                SportProInputField(
-                                    label = "Equipo del club (local)",
-                                    value = uiState.newHomeTeamName,
-                                    onValueChange = viewModel::onNewHomeTeamNameChanged,
-                                    placeholder = "Ej. SportPro FC",
-                                )
-                                Spacer(modifier = Modifier.height(10.dp))
-                                SportProInputField(
-                                    label = "Rival",
-                                    value = uiState.newAwayTeamName,
-                                    onValueChange = viewModel::onNewAwayTeamNameChanged,
-                                    placeholder = "Ej. Inter Lima",
-                                )
-                                Spacer(modifier = Modifier.height(10.dp))
-                                SportProInputField(
-                                    label = "Jugadores titulares (separados por coma)",
-                                    value = uiState.newStartingPlayersText,
-                                    onValueChange = viewModel::onNewStartingPlayersChanged,
-                                    placeholder = "Ej. Mateo Silva, Thiago Rossi",
-                                )
-                                uiState.newMatchError?.let { error ->
-                                    Text(error, color = ErrorRed, fontSize = 12.sp)
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            Button(
-                                onClick = viewModel::createNewMatch,
-                                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
-                            ) {
-                                Text(
-                                    "Crear partido",
-                                    color = DarkBackground,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = viewModel::closeNewMatchDialog) {
-                                Text("Cancelar", color = TextMuted)
-                            }
-                        },
-                    )
-                }
             },
             confirmButton = {
                 Button(
@@ -571,6 +585,60 @@ fun MatchEventsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { viewModel.closeCorrectionDialog() }) {
+                    Text("Cancelar", color = TextMuted)
+                }
+            },
+        )
+    }
+
+    if (uiState.showNewMatchDialog) {
+        AlertDialog(
+            onDismissRequest = viewModel::closeNewMatchDialog,
+            containerColor = CardBackground,
+            title = {
+                Text("Nuevo partido", color = NeonGreen, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column {
+                    SportProInputField(
+                        label = "Equipo del club (local)",
+                        value = uiState.newHomeTeamName,
+                        onValueChange = viewModel::onNewHomeTeamNameChanged,
+                        placeholder = "Ej. SportPro FC",
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SportProInputField(
+                        label = "Rival",
+                        value = uiState.newAwayTeamName,
+                        onValueChange = viewModel::onNewAwayTeamNameChanged,
+                        placeholder = "Ej. Inter Lima",
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SportProInputField(
+                        label = "Jugadores titulares (separados por coma)",
+                        value = uiState.newStartingPlayersText,
+                        onValueChange = viewModel::onNewStartingPlayersChanged,
+                        placeholder = "Ej. Mateo Silva, Thiago Rossi",
+                    )
+                    uiState.newMatchError?.let { error ->
+                        Text(error, color = ErrorRed, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = viewModel::createNewMatch,
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                ) {
+                    Text(
+                        "Crear partido",
+                        color = DarkBackground,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::closeNewMatchDialog) {
                     Text("Cancelar", color = TextMuted)
                 }
             },
