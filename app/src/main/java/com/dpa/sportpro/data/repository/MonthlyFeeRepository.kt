@@ -8,6 +8,7 @@ import com.dpa.sportpro.data.model.FeePlayer
 import com.dpa.sportpro.data.model.FeeStatus
 import com.dpa.sportpro.data.model.MonthlyFee
 import com.dpa.sportpro.model.UserRole
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.tasks.await
@@ -163,8 +164,86 @@ class MonthlyFeeRepository(
             .await()
     }
 
+    suspend fun registerSimulatedPayment(
+        player: FeePlayer,
+        selectedFees: List<MonthlyFee>,
+        paymentMethod: String = "SIMULATED_CARD",
+    ): String {
+        require(selectedFees.isNotEmpty()) { "Selecciona al menos una cuota." }
+        val guardianId = requireNotNull(FirebaseAuth.getInstance().currentUser?.uid) {
+            "Debes iniciar sesión para registrar el pago."
+        }
+        require(guardianId in player.linkedGuardianIds) {
+            "Esta cuenta no está vinculada al jugador seleccionado."
+        }
+        require(selectedFees.map { it.month }.distinct().size == selectedFees.size) {
+            "Hay cuotas duplicadas en la selección."
+        }
+        require(selectedFees.all {
+            it.playerId == player.id &&
+                it.year == selectedFees.first().year &&
+                it.year in MIN_YEAR..MAX_YEAR &&
+                (it.month == ANNUAL_ENROLLMENT_MONTH || it.month in 0..11) &&
+                it.status == FeeStatus.PENDING &&
+                it.amount > 0.0
+        }) { "Las cuotas seleccionadas no son válidas o ya fueron pagadas." }
+
+        val year = selectedFees.first().year
+        val paymentReference = firestore.collection(PAYMENTS_COLLECTION).document()
+        val feeReferences = selectedFees.map { fee ->
+            fee to firestore.collection(FEES_COLLECTION)
+                .document("${fee.playerId}_${fee.year}_${fee.month}")
+        }
+        val total = selectedFees.sumOf { it.amount }
+        val paidAtMillis = System.currentTimeMillis()
+
+        return firestore.runTransaction { transaction ->
+            feeReferences.forEach { (fee, reference) ->
+                val snapshot = transaction.get(reference)
+                val currentAmount = snapshot.getDouble("amount")
+                val currentStatus = FeeStatus.fromLabel(snapshot.getString("status").orEmpty())
+                require(snapshot.exists() &&
+                    currentStatus == FeeStatus.PENDING &&
+                    currentAmount == fee.amount
+                ) { "Una o más cuotas cambiaron. Actualiza la pantalla e inténtalo nuevamente." }
+            }
+
+            feeReferences.forEach { (_, reference) ->
+                transaction.update(
+                    reference,
+                    mapOf(
+                        "status" to FeeStatus.PAID.label,
+                        "paymentId" to paymentReference.id,
+                        "paidAtMillis" to paidAtMillis,
+                        "updatedAtMillis" to paidAtMillis
+                    )
+                )
+            }
+            transaction.set(
+                paymentReference,
+                mapOf(
+                    "paymentId" to paymentReference.id,
+                    "playerId" to player.id,
+                    "playerName" to player.name,
+                    "guardianId" to guardianId,
+                    "academyId" to player.academyId,
+                    "academyName" to player.academyName,
+                    "year" to year,
+                    "feeMonths" to selectedFees.map { it.month },
+                    "feeAmounts" to selectedFees.associate { it.month.toString() to it.amount },
+                    "totalAmount" to total,
+                    "paymentMethod" to paymentMethod,
+                    "status" to "SIMULATED_SUCCESS",
+                    "createdAtMillis" to paidAtMillis
+                )
+            )
+            paymentReference.id
+        }.await()
+    }
+
     private companion object {
         const val FEES_COLLECTION = "player_fees"
+        const val PAYMENTS_COLLECTION = "fee_payments"
         const val MIN_YEAR = 2020
         const val MAX_YEAR = 2100
     }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +32,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -59,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dpa.sportpro.data.model.FeeStatus
+import com.dpa.sportpro.data.model.FeePlayer
 import com.dpa.sportpro.data.model.MonthlyFee
 import com.dpa.sportpro.data.model.ANNUAL_ENROLLMENT_MONTH
 import com.dpa.sportpro.data.repository.AcademyRepository
@@ -120,6 +124,8 @@ fun MonthlyFeesScreen(viewerRole: UserRole, viewerName: String, onBackClick: () 
     var successMessage by remember { mutableStateOf<String?>(null) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
+    var selectedFeeMonths by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var showPaymentForm by remember { mutableStateOf(false) }
 
     DisposableEffect(repository) {
         val registration = repository.listen { }
@@ -170,8 +176,19 @@ fun MonthlyFeesScreen(viewerRole: UserRole, viewerName: String, onBackClick: () 
         }
     }
     val selectedPlayer = filteredPlayers.firstOrNull { it.id == selectedPlayerId }
-        ?: filteredPlayers.firstOrNull()
+        ?: if (usesAdminFilters) null else filteredPlayers.firstOrNull()
     val months = Calendar.JANUARY..Calendar.DECEMBER
+    val selectedPaymentFees = selectedPlayer?.let { player ->
+        selectedFeeMonths.mapNotNull { month ->
+            repository.feeFor(player.id, selectedYear, month)
+                ?.takeIf { it.status == FeeStatus.PENDING && it.amount > 0.0 }
+        }.sortedBy { it.month }
+    }.orEmpty()
+    val selectedPaymentTotal = selectedPaymentFees.sumOf { it.amount }
+
+    LaunchedEffect(selectedPlayer?.id, selectedYear) {
+        selectedFeeMonths = emptySet()
+    }
 
     Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
@@ -203,27 +220,7 @@ fun MonthlyFeesScreen(viewerRole: UserRole, viewerName: String, onBackClick: () 
                 )
             } else {
                 if (isAdministrator) {
-                    Row(
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .padding(top = 8.dp, bottom = 18.dp)
-                                .background(CardBackground, RoundedCornerShape(14.dp))
-                                .border(1.dp, InputBorder, RoundedCornerShape(14.dp))
-                                .padding(4.dp)
-                    ) {
-                        ViewTab(
-                            title = "Vista Admin (Editar)",
-                            selected = adminView,
-                            modifier = Modifier.weight(1f),
-                            onClick = { adminView = true },
-                        )
-                        ViewTab(
-                            title = "Vista Familiar",
-                            selected = !adminView,
-                            modifier = Modifier.weight(1f),
-                            onClick = { adminView = false },
-                        )
-                    }
+                    Spacer(Modifier.height(8.dp))
                 } else {
                     Spacer(Modifier.height(10.dp))
                 }
@@ -273,21 +270,19 @@ fun MonthlyFeesScreen(viewerRole: UserRole, viewerName: String, onBackClick: () 
                             emptyLabel = "No hay categorías para este club"
                         )
                         Spacer(Modifier.height(8.dp))
-                        FilterDropdown(
-                            label = "Jugador",
-                            value = selectedPlayer?.name
-                                ?: if (selectedCategory.isBlank()) "Selecciona primero una categoría"
-                                else "Seleccionar jugador",
-                            options = filteredPlayers.map { it.name },
-                            expanded = showPlayerPicker,
-                            onExpand = { if (selectedCategory.isNotBlank()) showPlayerPicker = true },
-                            onDismiss = { showPlayerPicker = false },
-                            onSelect = { name ->
-                                selectedPlayerId = filteredPlayers.firstOrNull { it.name == name }?.id.orEmpty()
-                                showPlayerPicker = false
+                        SearchablePlayerDropdown(
+                            players = filteredPlayers,
+                            selectedPlayer = selectedPlayer,
+                            enabled = selectedCategory.isNotBlank(),
+                            placeholder = if (selectedCategory.isBlank()) {
+                                "Selecciona primero una categoría"
+                            } else {
+                                "Escribe el nombre del jugador"
                             },
-                            emptyLabel = "No hay jugadores para estos filtros",
-                            enabled = selectedCategory.isNotBlank()
+                            onSelect = { player ->
+                                selectedPlayerId = player.id
+                                showPlayerPicker = false
+                            }
                         )
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -356,6 +351,9 @@ fun MonthlyFeesScreen(viewerRole: UserRole, viewerName: String, onBackClick: () 
                                             .padding(horizontal = 18.dp, vertical = 15.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    if (viewerRole == UserRole.PARENT) {
+                                        TableHeader("PAGAR", Modifier.width(52.dp), centered = true)
+                                    }
                                     TableHeader("MES", Modifier.weight(1f))
                                     TableHeader("MONTO", Modifier.weight(1f), centered = true)
                                     TableHeader("ESTADO", Modifier.weight(1f), centered = true)
@@ -369,6 +367,16 @@ fun MonthlyFeesScreen(viewerRole: UserRole, viewerName: String, onBackClick: () 
                                     monthName = "Matrícula anual",
                                     fee = enrollmentFee,
                                     editable = canEdit,
+                                    showSelection = viewerRole == UserRole.PARENT,
+                                    selected = ANNUAL_ENROLLMENT_MONTH in selectedFeeMonths,
+                                    onToggleSelection = {
+                                        selectedFeeMonths =
+                                            if (ANNUAL_ENROLLMENT_MONTH in selectedFeeMonths) {
+                                                selectedFeeMonths - ANNUAL_ENROLLMENT_MONTH
+                                            } else {
+                                                selectedFeeMonths + ANNUAL_ENROLLMENT_MONTH
+                                            }
+                                    },
                                     onEdit = {
                                         editingFee = enrollmentFee ?: MonthlyFee(
                                             selectedPlayer.id,
@@ -386,6 +394,16 @@ fun MonthlyFeesScreen(viewerRole: UserRole, viewerName: String, onBackClick: () 
                                         monthName = spanishMonths[month],
                                         fee = fee,
                                         editable = canEdit,
+                                        showSelection = viewerRole == UserRole.PARENT,
+                                        selected = month in selectedFeeMonths,
+                                        onToggleSelection = {
+                                            selectedFeeMonths =
+                                                if (month in selectedFeeMonths) {
+                                                    selectedFeeMonths - month
+                                                } else {
+                                                    selectedFeeMonths + month
+                                                }
+                                        },
                                         onEdit = {
                                             editingFee = fee ?: MonthlyFee(
                                                 selectedPlayer.id,
@@ -399,10 +417,38 @@ fun MonthlyFeesScreen(viewerRole: UserRole, viewerName: String, onBackClick: () 
                                 }
                             }
                         }
+                        if (viewerRole == UserRole.PARENT) {
+                            Button(
+                                onClick = {
+                                    saveError = null
+                                    showPaymentForm = true
+                                },
+                                enabled = selectedPaymentFees.isNotEmpty() && !isSaving,
+                                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = NeonGreen,
+                                    disabledContainerColor = InputBorder
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text(
+                                    "Pagar ${selectedPaymentFees.size} cuotas · S/ ${
+                                        "%.2f".format(Locale.US, selectedPaymentTotal)
+                                    }",
+                                    color = DarkBackground,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(vertical = 5.dp)
+                                )
+                            }
+                        }
                         saveError?.let { Text(it, color = ErrorRed, fontSize = 13.sp) }
                         successMessage?.let { Text(it, color = NeonGreen, fontSize = 13.sp) }
                         Text(
-                            "Montos de referencia para control interno. Esta vista no procesa pagos.",
+                            if (viewerRole == UserRole.PARENT) {
+                                "Selecciona las cuotas pendientes que deseas pagar."
+                            } else {
+                                "Montos de referencia para control interno."
+                            },
                             color = TextMuted,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(top = 12.dp, bottom = 14.dp),
@@ -469,28 +515,38 @@ fun MonthlyFeesScreen(viewerRole: UserRole, viewerName: String, onBackClick: () 
             },
         )
     }
-}
 
-@Composable
-private fun ViewTab(title: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Box(
-        modifier =
-            modifier
-                .background(
-                    if (selected) Color(0xFF1A2D4B) else Color.Transparent,
-                    RoundedCornerShape(11.dp),
-                )
-                .clickable(onClick = onClick)
-                .padding(horizontal = 8.dp, vertical = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            title,
-            color = if (selected) NeonGreen else TextMuted,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            fontSize = 13.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+    if (showPaymentForm && selectedPlayer != null && selectedPaymentFees.isNotEmpty()) {
+        SimulatedPaymentDialog(
+            playerName = selectedPlayer.name,
+            selectedFees = selectedPaymentFees,
+            total = selectedPaymentTotal,
+            initialCardholder = viewerName,
+            isProcessing = isSaving,
+            onDismiss = { if (!isSaving) showPaymentForm = false },
+            onConfirm = {
+                coroutineScope.launch {
+                    isSaving = true
+                    saveError = null
+                    try {
+                        val paymentId = repository.registerSimulatedPayment(
+                            selectedPlayer,
+                            selectedPaymentFees
+                        )
+                        successMessage = "Pago registrado correctamente. Operación: $paymentId"
+                        selectedFeeMonths = emptySet()
+                        showPaymentForm = false
+                    } catch (error: FirebaseFirestoreException) {
+                        saveError = "Firebase no pudo registrar el pago: ${error.message}"
+                        showPaymentForm = false
+                    } catch (error: IllegalArgumentException) {
+                        saveError = error.message ?: "No se pudo completar el pago."
+                        showPaymentForm = false
+                    } finally {
+                        isSaving = false
+                    }
+                }
+            },
         )
     }
 }
@@ -521,6 +577,91 @@ private fun SelectorField(value: String, onClick: () -> Unit, enabled: Boolean =
             fontSize = 14.sp,
         )
         Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = TextMuted)
+    }
+}
+
+@Composable
+private fun SearchablePlayerDropdown(
+    players: List<FeePlayer>,
+    selectedPlayer: FeePlayer?,
+    enabled: Boolean,
+    placeholder: String,
+    onSelect: (FeePlayer) -> Unit,
+) {
+    var query by remember { mutableStateOf(selectedPlayer?.name.orEmpty()) }
+    var expanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedPlayer?.id) {
+        query = selectedPlayer?.name.orEmpty()
+    }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = {
+                query = it
+                expanded = enabled
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = enabled,
+            singleLine = true,
+            label = { Text("Jugador") },
+            placeholder = { Text(placeholder, color = TextMuted) },
+            trailingIcon = {
+                Icon(
+                    Icons.Default.ArrowDropDown,
+                    contentDescription = "Buscar jugador",
+                    tint = TextMuted
+                )
+            },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = TextWhite,
+                unfocusedTextColor = TextWhite,
+                disabledTextColor = TextMuted,
+                focusedBorderColor = NeonGreen,
+                unfocusedBorderColor = InputBorder,
+                disabledBorderColor = InputBorder,
+                focusedLabelColor = NeonGreen,
+                unfocusedLabelColor = TextMuted,
+                cursorColor = NeonGreen,
+                focusedContainerColor = CardBackground,
+                unfocusedContainerColor = CardBackground,
+                disabledContainerColor = CardBackground,
+            )
+        )
+        DropdownMenu(
+            expanded = expanded && enabled,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 280.dp)
+        ) {
+            val matchingPlayers = players.filter {
+                query.isBlank() || it.name.contains(query.trim(), ignoreCase = true)
+            }
+            if (matchingPlayers.isEmpty()) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (players.isEmpty()) "No hay jugadores en esta categoría"
+                            else "No se encontraron coincidencias",
+                            color = TextMuted
+                        )
+                    },
+                    onClick = { expanded = false },
+                    enabled = false
+                )
+            } else {
+                matchingPlayers.forEach { player ->
+                    DropdownMenuItem(
+                        text = { Text(player.name) },
+                        onClick = {
+                            query = player.name
+                            expanded = false
+                            onSelect(player)
+                        }
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -565,7 +706,15 @@ private fun FilterDropdown(
 }
 
 @Composable
-private fun FeeRow(monthName: String, fee: MonthlyFee?, editable: Boolean, onEdit: () -> Unit) {
+private fun FeeRow(
+    monthName: String,
+    fee: MonthlyFee?,
+    editable: Boolean,
+    showSelection: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelection: () -> Unit = {},
+    onEdit: () -> Unit,
+) {
     val statusColor =
         when (fee?.status) {
             FeeStatus.PENDING -> Color(0xFFFFB300)
@@ -576,11 +725,34 @@ private fun FeeRow(monthName: String, fee: MonthlyFee?, editable: Boolean, onEdi
     Row(
         modifier =
             Modifier.fillMaxWidth()
-                .then(if (editable) Modifier.clickable(onClick = onEdit) else Modifier)
+                .then(
+                    if (showSelection && fee?.status == FeeStatus.PENDING && fee.amount > 0.0) {
+                        Modifier.clickable(onClick = onToggleSelection)
+                    } else if (editable) {
+                        Modifier.clickable(onClick = onEdit)
+                    } else {
+                        Modifier
+                    }
+                )
                 .border(width = 0.5.dp, color = InputBorder)
                 .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (showSelection) {
+            Checkbox(
+                checked = selected,
+                onCheckedChange = { onToggleSelection() },
+                enabled = fee?.status == FeeStatus.PENDING && fee.amount > 0.0,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = NeonGreen,
+                    uncheckedColor = TextMuted,
+                    checkmarkColor = DarkBackground,
+                    disabledUncheckedColor = InputBorder,
+                    disabledCheckedColor = InputBorder
+                ),
+                modifier = Modifier.width(52.dp)
+            )
+        }
         Text(
             monthName,
             modifier = Modifier.weight(1f),
@@ -709,6 +881,132 @@ private fun EditFeeDialog(
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = TextMuted) } },
+    )
+}
+
+@Composable
+private fun SimulatedPaymentDialog(
+    playerName: String,
+    selectedFees: List<MonthlyFee>,
+    total: Double,
+    initialCardholder: String,
+    isProcessing: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    var cardholder by remember { mutableStateOf(initialCardholder) }
+    var cardNumber by remember { mutableStateOf("") }
+    var expiryDigits by remember { mutableStateOf("") }
+    var securityCode by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardBackground,
+        title = {
+            Text("Formulario de pago", color = TextWhite, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 540.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Pago simulado para $playerName", color = TextWhite, fontWeight = FontWeight.SemiBold)
+                selectedFees.forEach { fee ->
+                    val period = if (fee.month == ANNUAL_ENROLLMENT_MONTH) {
+                        "Matrícula anual"
+                    } else {
+                        spanishMonths[fee.month]
+                    }
+                    Text(
+                        "$period ${fee.year} · S/ ${"%.2f".format(Locale.US, fee.amount)}",
+                        color = TextMuted,
+                        fontSize = 13.sp
+                    )
+                }
+                Text(
+                    "Total: S/ ${"%.2f".format(Locale.US, total)}",
+                    color = NeonGreen,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+                OutlinedTextField(
+                    value = cardholder,
+                    onValueChange = { cardholder = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Titular de la tarjeta") },
+                    colors = feeFieldColors()
+                )
+                OutlinedTextField(
+                    value = cardNumber.chunked(4).joinToString(" "),
+                    onValueChange = { cardNumber = it.filter(Char::isDigit).take(16) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Número de tarjeta de prueba") },
+                    placeholder = { Text("16 dígitos") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = feeFieldColors()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = if (expiryDigits.length <= 2) expiryDigits
+                        else "${expiryDigits.take(2)}/${expiryDigits.drop(2)}",
+                        onValueChange = { expiryDigits = it.filter(Char::isDigit).take(4) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("Vencimiento") },
+                        placeholder = { Text("MM/AA") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = feeFieldColors()
+                    )
+                    OutlinedTextField(
+                        value = securityCode,
+                        onValueChange = { securityCode = it.filter(Char::isDigit).take(4) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("CVV") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        colors = feeFieldColors()
+                    )
+                }
+                Text(
+                    "Simulación: no se realizará un cargo real y los datos de tarjeta no se guardarán.",
+                    color = TextMuted,
+                    fontSize = 12.sp
+                )
+                error?.let { Text(it, color = ErrorRed, fontSize = 13.sp) }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val month = expiryDigits.take(2).toIntOrNull()
+                    when {
+                        cardholder.isBlank() -> error = "Ingresa el nombre del titular."
+                        cardNumber.length != 16 -> error = "Ingresa los 16 dígitos de la tarjeta de prueba."
+                        expiryDigits.length != 4 || month !in 1..12 ->
+                            error = "Ingresa un vencimiento válido en formato MM/AA."
+                        securityCode.length !in 3..4 -> error = "Ingresa un CVV válido."
+                        else -> onConfirm()
+                    }
+                },
+                enabled = !isProcessing,
+                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen)
+            ) {
+                Text(
+                    if (isProcessing) "Procesando..." else "Simular pago",
+                    color = DarkBackground,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isProcessing) {
+                Text("Cancelar", color = TextMuted)
+            }
+        }
     )
 }
 
