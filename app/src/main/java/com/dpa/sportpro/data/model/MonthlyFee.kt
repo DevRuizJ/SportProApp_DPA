@@ -4,8 +4,12 @@ data class FeePlayer(
     val id: String,
     val name: String,
     val category: String,
-    val linkedAccountNames: List<String>,
+    val academyId: String = "",
+    val academyName: String = "",
+    val linkedGuardianIds: List<String> = emptyList(),
 )
+
+const val ANNUAL_ENROLLMENT_MONTH = -1
 
 enum class FeeStatus(val label: String) {
     PENDING("Pendiente"),

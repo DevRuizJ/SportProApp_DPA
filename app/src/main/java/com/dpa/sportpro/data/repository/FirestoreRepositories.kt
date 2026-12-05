@@ -219,6 +219,8 @@ class FirestorePlayerService(
             academyId = document.getString("academyId").orEmpty(),
             academyName = document.getString("academyName").orEmpty(),
             birthDate = document.getString("birthDate").orEmpty(),
+            categoryId = document.getString("categoryId").orEmpty(),
+            category = document.getString("category").orEmpty(),
             contactPhone = document.getString("guardianPhone")
                 ?: document.getString("adultContactPhone").orEmpty(),
             emergencyContactName = document.getString("guardianName")
@@ -264,7 +266,9 @@ class FirestorePlayerService(
             emergencyPhone = document.getString("emergencyPhone").orEmpty(),
             physicalHistory = physicalHistory,
             email = document.getString("email").orEmpty(),
-            academyName = document.getString("academyName").orEmpty()
+            academyName = document.getString("academyName").orEmpty(),
+            academyId = document.getString("academyId").orEmpty(),
+            categoryId = document.getString("categoryId").orEmpty()
         )
     }
 
@@ -289,6 +293,8 @@ class FirestorePlayerService(
             "emergencyPhone" to profile.emergencyPhone,
             "email" to profile.email,
             "academyName" to profile.academyName,
+            "academyId" to profile.academyId,
+            "categoryId" to profile.categoryId,
             "physicalHistory" to profile.physicalHistory.map {
                 mapOf(
                     "heightMeters" to it.heightMeters,
@@ -299,16 +305,19 @@ class FirestorePlayerService(
         )
         val batch = firestore.batch()
         batch.set(firestore.collection("player_profiles").document(profile.id), playerData)
+        val accountUpdates = mutableMapOf<String, Any>()
         if (syncAccount) {
             val nameParts = profile.fullName.trim().split(Regex("\\s+"), limit = 2)
-            batch.update(
-                firestore.collection("users").document(profile.id),
-                mapOf(
-                    "names" to nameParts.firstOrNull().orEmpty(),
-                    "lastNames" to nameParts.getOrElse(1) { "" },
-                    "birthDateTechnical" to profile.dateOfBirth
-                )
-            )
+            accountUpdates["names"] = nameParts.firstOrNull().orEmpty()
+            accountUpdates["lastNames"] = nameParts.getOrElse(1) { "" }
+            accountUpdates["birthDateTechnical"] = profile.dateOfBirth
+        }
+        if (profile.academyId.isNotBlank()) accountUpdates["academyId"] = profile.academyId
+        if (profile.academyName.isNotBlank()) accountUpdates["academyName"] = profile.academyName
+        if (profile.categoryId.isNotBlank()) accountUpdates["categoryId"] = profile.categoryId
+        if (profile.category.isNotBlank()) accountUpdates["category"] = profile.category
+        if (accountUpdates.isNotEmpty()) {
+            batch.update(firestore.collection("users").document(profile.id), accountUpdates)
         }
         batch.commit().await()
     }

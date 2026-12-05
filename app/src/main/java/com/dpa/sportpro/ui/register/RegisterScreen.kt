@@ -50,6 +50,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dpa.sportpro.model.UserRole
 import com.dpa.sportpro.data.repository.AcademyRepository
 import com.dpa.sportpro.ui.components.AcademySelector
+import com.dpa.sportpro.ui.components.RegistrationCategorySelector
 import com.dpa.sportpro.ui.components.RoleChip
 import com.dpa.sportpro.ui.components.FamilyRelationshipDropdown
 import com.dpa.sportpro.ui.components.SportProInputField
@@ -174,9 +175,7 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
                     KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
             )
 
-            if (uiState.selectedRole == UserRole.PLAYER ||
-                uiState.selectedRole == UserRole.PARENT
-            ) {
+            if (uiState.selectedRole == UserRole.PLAYER) {
                 Spacer(modifier = Modifier.height(16.dp))
                 AcademySelector(
                     academies = academies,
@@ -184,6 +183,18 @@ fun RegisterScreen(viewModel: RegisterViewModel = viewModel(), onNavigateToLogin
                     errorMessage = uiState.academyError ?: academyLoadError,
                     onAcademySelected = {
                         viewModel.onAcademySelected(it.id, it.name)
+                    }
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                val selectedAcademy = academies.firstOrNull {
+                    it.id == uiState.selectedAcademyId
+                }
+                RegistrationCategorySelector(
+                    categories = selectedAcademy?.categories.orEmpty(),
+                    selectedCategoryId = uiState.selectedCategoryId,
+                    errorMessage = uiState.categoryError,
+                    onCategorySelected = { category ->
+                        viewModel.onCategorySelected(category.id, category.name)
                     }
                 )
                 if (isLoadingAcademies && academies.isEmpty()) {

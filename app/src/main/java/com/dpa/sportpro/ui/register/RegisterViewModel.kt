@@ -29,6 +29,10 @@ class RegisterViewModel(
         _uiState.update { currentState ->
             currentState.copy(
                 selectedRole = role,
+                selectedAcademyId = if (role == UserRole.PARENT) "" else currentState.selectedAcademyId,
+                selectedAcademyName = if (role == UserRole.PARENT) "" else currentState.selectedAcademyName,
+                selectedCategoryId = if (role == UserRole.PARENT) "" else currentState.selectedCategoryId,
+                selectedCategoryName = if (role == UserRole.PARENT) "" else currentState.selectedCategoryName,
                 roleError = null,
                 birthDateError = if (role == UserRole.PARENT && currentState.isMinor) {
                     "El apoderado debe ser mayor de edad."
@@ -57,8 +61,17 @@ class RegisterViewModel(
             it.copy(
                 selectedAcademyId = id,
                 selectedAcademyName = name,
-                academyError = null
+                selectedCategoryId = "",
+                selectedCategoryName = "",
+                academyError = null,
+                categoryError = null
             )
+        }
+    }
+
+    fun onCategorySelected(id: String, name: String) {
+        _uiState.update {
+            it.copy(selectedCategoryId = id, selectedCategoryName = name, categoryError = null)
         }
     }
 
@@ -165,11 +178,17 @@ class RegisterViewModel(
             } else null
 
         val academyError =
-            if ((state.selectedRole == UserRole.PLAYER || state.selectedRole == UserRole.PARENT) &&
+            if (state.selectedRole == UserRole.PLAYER &&
                 state.selectedAcademyId.isBlank()
             ) {
                 isValid = false
                 "Selecciona el club al que perteneces."
+            } else null
+
+        val categoryError =
+            if (state.selectedRole == UserRole.PLAYER && state.selectedCategoryId.isBlank()) {
+                isValid = false
+                "Selecciona la categoría a la que pertenece el jugador."
             } else null
 
         val birthDateError =
@@ -237,6 +256,7 @@ class RegisterViewModel(
                 lastNamesError = lastNamesError,
                 emailError = emailError,
                 academyError = academyError,
+                categoryError = categoryError,
                 birthDateError = birthDateError,
                 contactError = contactError,
                 passwordError = passwordError,
@@ -266,6 +286,8 @@ class RegisterViewModel(
                         role = role,
                         academyId = state.selectedAcademyId,
                         academyName = state.selectedAcademyName,
+                        categoryId = state.selectedCategoryId,
+                        categoryName = state.selectedCategoryName,
                         birthDate = state.birthDate,
                         birthDateMillis = state.birthDateMillis,
                         isMinor = role.requiresBirthDate && state.isMinor,

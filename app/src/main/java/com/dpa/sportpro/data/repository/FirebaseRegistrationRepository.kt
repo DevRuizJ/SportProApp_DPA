@@ -15,6 +15,8 @@ interface UserRegistrationRepository {
         role: UserRole,
         academyId: String,
         academyName: String,
+        categoryId: String,
+        categoryName: String,
         birthDate: String,
         birthDateMillis: Long?,
         isMinor: Boolean,
@@ -41,6 +43,8 @@ class FirebaseRegistrationRepository(
         role: UserRole,
         academyId: String,
         academyName: String,
+        categoryId: String,
+        categoryName: String,
         birthDate: String,
         birthDateMillis: Long?,
         isMinor: Boolean,
@@ -60,9 +64,12 @@ class FirebaseRegistrationRepository(
         if (role == UserRole.PARENT) {
             require(!isMinor) { "El apoderado debe ser mayor de edad." }
         }
-        if (role == UserRole.PLAYER || role == UserRole.PARENT) {
+        if (role == UserRole.PLAYER) {
             require(academyId.isNotBlank() && academyName.isNotBlank()) {
-                "Selecciona el club al que perteneces."
+                "Selecciona el club al que pertenece el jugador."
+            }
+            require(categoryId.isNotBlank() && categoryName.isNotBlank()) {
+                "Selecciona la categoría a la que pertenece el jugador."
             }
         }
         if (role == UserRole.PLAYER && isMinor) {
@@ -89,8 +96,10 @@ class FirebaseRegistrationRepository(
             "lastNames" to lastNames,
             "role" to role.code,
             "roleName" to role.displayName,
-            "academyId" to academyId,
-            "academyName" to academyName.trim(),
+            "academyId" to academyId.takeIf { role == UserRole.PLAYER }.orEmpty(),
+            "academyName" to academyName.trim().takeIf { role == UserRole.PLAYER }.orEmpty(),
+            "categoryId" to categoryId.takeIf { role == UserRole.PLAYER }.orEmpty(),
+            "category" to categoryName.trim().takeIf { role == UserRole.PLAYER }.orEmpty(),
             "birthDate" to birthDate,
             "birthDateMillis" to birthDateMillis,
             "isMinor" to isMinor,

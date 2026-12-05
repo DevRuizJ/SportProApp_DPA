@@ -13,6 +13,8 @@ data class RegisteredPlayer(
     val academyId: String,
     val academyName: String,
     val birthDate: String,
+    val categoryId: String = "",
+    val category: String = "",
     val contactPhone: String = "",
     val emergencyContactName: String = "",
     val emergencyRelationship: String = "",
@@ -39,4 +41,6 @@ data class PlayerTechnicalProfile(
     val physicalHistory: List<PhysicalMeasurement>,
     val email: String = "",
     val academyName: String = "",
+    val academyId: String = "",
+    val categoryId: String = "",
 )

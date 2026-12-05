@@ -41,6 +41,8 @@ class RegisterViewModelTest {
             role: UserRole,
             academyId: String,
             academyName: String,
+            categoryId: String,
+            categoryName: String,
             birthDate: String,
             birthDateMillis: Long?,
             isMinor: Boolean,
@@ -149,6 +151,7 @@ class RegisterViewModelTest {
         viewModel.onLastNamesChanged("Silva")
         viewModel.onEmailChanged("mateo.silva@sportpro.com")
         viewModel.onAcademySelected("academy-1", "SportPro FC")
+        viewModel.onCategorySelected("sub-15", "Sub-15")
         viewModel.onBirthDateSelected(minorCalendar.timeInMillis)
         viewModel.onGuardianNameChanged("Ana Pérez")
         viewModel.onGuardianEmailChanged("ana.perez@example.com")
@@ -164,5 +167,28 @@ class RegisterViewModelTest {
         assertNotNull(state.successMessage)
         assertTrue(state.successMessage!!.contains("Jugador"))
         assertTrue(state.successMessage!!.contains("Menor de edad"))
+    }
+
+    @Test
+    fun guardianCanRegisterWithoutSelectingAnAcademy() {
+        val adultCalendar = Calendar.getInstance().apply { add(Calendar.YEAR, -30) }
+
+        viewModel.onNamesChanged("Ana")
+        viewModel.onLastNamesChanged("Pérez")
+        viewModel.onEmailChanged("ana.perez@example.com")
+        viewModel.onAcademySelected("academy-1", "Club anterior")
+        viewModel.onCategorySelected("sub-15", "Sub-15")
+        viewModel.onRoleSelected(UserRole.PARENT)
+        viewModel.onBirthDateSelected(adultCalendar.timeInMillis)
+        viewModel.onPasswordChanged("SportPro2026")
+        viewModel.onConfirmPasswordChanged("SportPro2026")
+
+        viewModel.register()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.registrationSuccess)
+        assertNull(state.academyError)
+        assertEquals("", state.selectedAcademyId)
+        assertEquals("", state.selectedCategoryId)
     }
 }

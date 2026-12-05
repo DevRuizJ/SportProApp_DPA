@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.dpa.sportpro.data.model.Academy
+import com.dpa.sportpro.data.model.AcademyCategory
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.ErrorRed
 import com.dpa.sportpro.ui.theme.InputBorder
@@ -89,6 +90,85 @@ fun AcademySelector(
                     text = { Text(academy.name) },
                     onClick = {
                         onAcademySelected(academy)
+                        expanded = false
+                    }
+                )
+            }
+        }
+
+    }
+}
+
+@Composable
+fun RegistrationCategorySelector(
+    categories: List<AcademyCategory>,
+    selectedCategoryId: String,
+    errorMessage: String?,
+    onCategorySelected: (AcademyCategory) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val availableCategories = categories.filter { it.name.isNotBlank() }
+    val selectedName = availableCategories
+        .firstOrNull { it.id == selectedCategoryId }
+        ?.name
+        .orEmpty()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = availableCategories.isNotEmpty()) { expanded = true }
+    ) {
+        OutlinedTextField(
+            value = selectedName,
+            onValueChange = {},
+            label = { Text("Categoría del jugador", color = TextMuted) },
+            placeholder = {
+                Text(
+                    when {
+                        selectedCategoryId.isNotBlank() && selectedName.isBlank() ->
+                            "La categoría seleccionada ya no está disponible"
+                        availableCategories.isEmpty() ->
+                            "El club seleccionado no tiene categorías"
+                        else -> "Selecciona una categoría"
+                    },
+                    color = TextMuted
+                )
+            },
+            modifier = Modifier.fillMaxWidth(),
+            readOnly = true,
+            enabled = false,
+            singleLine = true,
+            isError = errorMessage != null,
+            supportingText = errorMessage?.let { message ->
+                { Text(message, color = ErrorRed) }
+            },
+            trailingIcon = {
+                Icon(
+                    imageVector = Icons.Default.ArrowDropDown,
+                    contentDescription = "Seleccionar categoría",
+                    tint = TextMuted
+                )
+            },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = TextWhite,
+                unfocusedTextColor = TextWhite,
+                disabledTextColor = TextWhite,
+                focusedBorderColor = NeonGreen,
+                unfocusedBorderColor = InputBorder,
+                disabledBorderColor = errorMessage?.let { ErrorRed } ?: InputBorder,
+                focusedContainerColor = CardBackground,
+                unfocusedContainerColor = CardBackground,
+                disabledContainerColor = CardBackground,
+                disabledLabelColor = TextMuted,
+                disabledPlaceholderColor = TextMuted,
+                disabledTrailingIconColor = TextMuted
+            )
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            availableCategories.forEach { category ->
+                DropdownMenuItem(
+                    text = { Text(category.name) },
+                    onClick = {
+                        onCategorySelected(category)
                         expanded = false
                     }
                 )

@@ -50,6 +50,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dpa.sportpro.data.model.PlayerAttendanceRecord
 import com.dpa.sportpro.data.model.LinkedPlayer
+import com.dpa.sportpro.data.model.Academy
 import com.dpa.sportpro.data.model.PlayerTechnicalProfile
 import com.dpa.sportpro.data.model.RegisteredPlayer
 import com.dpa.sportpro.data.repository.AcademyRepository
@@ -78,6 +81,8 @@ import com.dpa.sportpro.data.repository.SupabaseStorageRepositoryImpl
 import com.google.firebase.FirebaseException
 import com.dpa.sportpro.model.UserRole
 import com.dpa.sportpro.ui.components.SportProInputField
+import com.dpa.sportpro.ui.components.AcademySelector
+import com.dpa.sportpro.ui.components.RegistrationCategorySelector
 import com.dpa.sportpro.ui.theme.CardBackground
 import com.dpa.sportpro.ui.theme.DarkBackground
 import com.dpa.sportpro.ui.theme.ErrorRed
@@ -186,7 +191,10 @@ fun PlayerTechnicalProfileScreen(
                             updatedProfile
                         }
 
-                    firestorePlayerService.savePlayerProfile(profileWithStoredPhoto)
+                    firestorePlayerService.savePlayerProfile(
+                        profile = profileWithStoredPhoto,
+                        syncAccount = true
+                    )
                     profileRepository.updateProfile(profileWithStoredPhoto)
                     selectedPlayerProfile = profileWithStoredPhoto
                     profileWithStoredPhoto
@@ -292,19 +300,22 @@ private fun RegisteredPlayer.toTechnicalProfile(): PlayerTechnicalProfile {
     return if (stored != null) {
         stored.copy(
             fullName = stored.fullName.ifBlank { fullName },
+            category = stored.category.ifBlank { category },
             dateOfBirth = stored.dateOfBirth.ifBlank { dateOfBirthIso },
             contactPhone = stored.contactPhone.ifBlank { contactPhone },
             emergencyContactName = stored.emergencyContactName.ifBlank { emergencyContactName },
             emergencyRelationship = stored.emergencyRelationship.ifBlank { emergencyRelationship },
             emergencyPhone = stored.emergencyPhone.ifBlank { emergencyPhone },
             email = email,
-            academyName = academyName
+            academyName = stored.academyName.ifBlank { academyName },
+            academyId = stored.academyId.ifBlank { academyId },
+            categoryId = stored.categoryId.ifBlank { categoryId }
         )
     } else {
         PlayerTechnicalProfile(
             id = id,
             fullName = fullName,
-            category = "Sin categoría",
+            category = category.ifBlank { "Sin categoría" },
             dateOfBirth = dateOfBirthIso,
             primaryPosition = "Sin registrar",
             secondaryPosition = "Sin registrar",
@@ -318,7 +329,9 @@ private fun RegisteredPlayer.toTechnicalProfile(): PlayerTechnicalProfile {
             emergencyPhone = emergencyPhone,
             physicalHistory = emptyList(),
             email = email,
-            academyName = academyName
+            academyName = academyName,
+            academyId = academyId,
+            categoryId = categoryId
         )
     }
 }
@@ -330,11 +343,30 @@ private fun AdminPlayerRosterScreen(
     val context = LocalContext.current
     val playerService = remember { FirestorePlayerService() }
     val storageRepository = remember { SupabaseStorageRepositoryImpl() }
+    val academyRepository = remember(context) {
+        AcademyRepository.getInstance(context.applicationContext)
+    }
+    val academies by academyRepository.academiesState.collectAsState()
     var players by remember { mutableStateOf<List<RegisteredPlayer>>(emptyList()) }
     var selectedPlayerId by remember { mutableStateOf<String?>(null) }
+    var selectedAcademyId by remember { mutableStateOf("") }
+    var selectedCategoryId by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val selectedPlayer = players.firstOrNull { it.id == selectedPlayerId }
+    val selectedAcademy = academies.firstOrNull { it.id == selectedAcademyId }
+    val availableCategories = selectedAcademy?.categories.orEmpty()
+    val filteredPlayers = players.filter { player ->
+        val belongsToAcademy = player.academyId == selectedAcademyId ||
+            (player.academyId.isBlank() &&
+                player.academyName.equals(selectedAcademy?.name, ignoreCase = true))
+        val playerCategory = player.toTechnicalProfile().category
+        val belongsToCategory = availableCategories
+            .firstOrNull { it.id == selectedCategoryId }
+            ?.name
+            ?.equals(playerCategory, ignoreCase = true) == true
+        belongsToAcademy && belongsToCategory
+    }.sortedBy { it.fullName.lowercase(Locale.ROOT) }
 
     if (selectedPlayer != null) {
         val profile = selectedPlayer.toTechnicalProfile()
@@ -414,10 +446,33 @@ private fun AdminPlayerRosterScreen(
             }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Jugadores registrados en Firebase, agrupados por club.",
+                text = "Filtra los jugadores primero por club y luego por categoría.",
                 color = TextMuted,
                 fontSize = 13.sp
             )
+            Spacer(modifier = Modifier.height(16.dp))
+            AcademySelector(
+                academies = academies,
+                selectedAcademyId = selectedAcademyId,
+                errorMessage = null,
+                onAcademySelected = { academy ->
+                    selectedAcademyId = academy.id
+                    selectedCategoryId = ""
+                    selectedPlayerId = null
+                }
+            )
+            if (selectedAcademy != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                RegistrationCategorySelector(
+                    categories = availableCategories,
+                    selectedCategoryId = selectedCategoryId,
+                    errorMessage = null,
+                    onCategorySelected = { category ->
+                        selectedCategoryId = category.id
+                        selectedPlayerId = null
+                    }
+                )
+            }
             Spacer(modifier = Modifier.height(16.dp))
             when {
                 errorMessage != null -> Text(
@@ -430,21 +485,20 @@ private fun AdminPlayerRosterScreen(
                     "No hay jugadores registrados en Firebase.",
                     color = TextMuted
                 )
+                selectedAcademy == null -> Text(
+                    "Selecciona un club para continuar.",
+                    color = TextMuted
+                )
+                selectedCategoryId.isBlank() -> Text(
+                    "Selecciona una categoría para ver sus jugadores.",
+                    color = TextMuted
+                )
+                filteredPlayers.isEmpty() -> Text(
+                    "No hay jugadores registrados en esta categoría.",
+                    color = TextMuted
+                )
                 else -> {
-                    players
-                        .groupBy { it.academyName.ifBlank { "Sin club asignado" } }
-                        .toSortedMap()
-                        .forEach { (academyName, clubPlayers) ->
-                            Text(
-                                "$academyName (${clubPlayers.size})",
-                                color = NeonGreen,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                            clubPlayers
-                                .sortedBy { it.fullName.lowercase(Locale.ROOT) }
-                                .forEach { player ->
+                    filteredPlayers.forEach { player ->
                                     Card(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -474,9 +528,20 @@ private fun AdminPlayerRosterScreen(
                                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                                             ) {
                                                 Text(
-                                                    "Posición: ${profile.primaryPosition.ifBlank { "Sin registrar" }}",
+                                                    profile.fullName.ifBlank { player.fullName.ifBlank { "Jugador" } },
                                                     color = TextWhite,
-                                                    fontWeight = FontWeight.Bold
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 16.sp
+                                                )
+                                                Text(
+                                                    "Edad: ${calculatePlayerAge(profile.dateOfBirth.ifBlank { player.dateOfBirthIso })}",
+                                                    color = NeonGreen,
+                                                    fontSize = 13.sp
+                                                )
+                                                Text(
+                                                    "Posición: ${profile.primaryPosition.ifBlank { "Sin registrar" }}",
+                                                    color = TextMuted,
+                                                    fontSize = 13.sp
                                                 )
                                                 Text(
                                                     "Altura: ${if (profile.heightMeters > 0) String.format(Locale.US, "%.2f m", profile.heightMeters) else "Sin registrar"}",
@@ -495,8 +560,7 @@ private fun AdminPlayerRosterScreen(
                                                 )
                                             }
                                         }
-                                    }
-                                }
+                            }
                         }
                 }
             }
@@ -781,6 +845,11 @@ private fun SinglePlayerDetailView(
     onSaveProfile: suspend (PlayerTechnicalProfile) -> PlayerTechnicalProfile,
     onBackToRoster: () -> Unit
 ) {
+    val context = LocalContext.current
+    val academyRepository = remember(context) {
+        AcademyRepository.getInstance(context.applicationContext)
+    }
+    val academies by academyRepository.academiesState.collectAsState()
     val coroutineScope = rememberCoroutineScope()
     var isSaving by remember { mutableStateOf(false) }
 
@@ -796,9 +865,34 @@ private fun SinglePlayerDetailView(
     var emergencyName by remember(profile.id) { mutableStateOf(profile.emergencyContactName) }
     var emergencyRelationship by remember(profile.id) { mutableStateOf(profile.emergencyRelationship) }
     var emergencyPhone by remember(profile.id) { mutableStateOf(profile.emergencyPhone) }
+    var academyId by remember(profile.id) { mutableStateOf(profile.academyId) }
+    var academyName by remember(profile.id) { mutableStateOf(profile.academyName) }
+    var categoryId by remember(profile.id) { mutableStateOf(profile.categoryId) }
+    var category by remember(profile.id) { mutableStateOf(profile.category) }
     var formError by remember { mutableStateOf<String?>(null) }
     var photoError by remember { mutableStateOf<String?>(null) }
     var successMessage by remember { mutableStateOf<String?>(null) }
+    val selectedAcademy = academies.firstOrNull { it.id == academyId }
+        ?: academies.firstOrNull { it.name.equals(academyName, ignoreCase = true) }
+    val selectedCategory = selectedAcademy?.categories?.firstOrNull { it.id == categoryId }
+        ?: selectedAcademy?.categories?.firstOrNull {
+            it.name.equals(category, ignoreCase = true)
+        }
+
+    LaunchedEffect(profile.id, academies) {
+        if (academyId.isBlank() && academyName.isNotBlank()) {
+            academies.firstOrNull { it.name.equals(academyName, ignoreCase = true) }?.let {
+                academyId = it.id
+            }
+        }
+        val currentAcademy = academies.firstOrNull { it.id == academyId }
+        if (categoryId.isBlank() && category.isNotBlank()) {
+            categoryId = currentAcademy?.categories
+                ?.firstOrNull { it.name.equals(category, ignoreCase = true) }
+                ?.id
+                .orEmpty()
+        }
+    }
 
     val galleryPicker = rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -838,6 +932,16 @@ private fun SinglePlayerDetailView(
             successMessage = null
             return
         }
+        if (academyId.isBlank() || selectedAcademy == null) {
+            formError = "Selecciona un club registrado."
+            successMessage = null
+            return
+        }
+        if (categoryId.isBlank() || selectedCategory == null) {
+            formError = "Selecciona una categoría del club."
+            successMessage = null
+            return
+        }
 
         val updated = profile.copy(
             fullName = fullName.trim(),
@@ -851,7 +955,11 @@ private fun SinglePlayerDetailView(
             contactPhone = contactPhone.trim(),
             emergencyContactName = emergencyName.trim(),
             emergencyRelationship = emergencyRelationship,
-            emergencyPhone = emergencyPhone.trim()
+            emergencyPhone = emergencyPhone.trim(),
+            academyId = academyId,
+            academyName = selectedAcademy.name,
+            categoryId = categoryId,
+            category = selectedCategory.name
         )
         coroutineScope.launch {
             isSaving = true
@@ -908,7 +1016,7 @@ private fun SinglePlayerDetailView(
         ) {
             PlayerIdentityCard(
                 name = if (canManageProfile) fullName else profile.fullName,
-                category = profile.category,
+                category = if (canManageProfile) category else profile.category,
                 primaryPosition = if (canManageProfile) primaryPosition else profile.primaryPosition,
                 photoUri = if (canManageProfile) photoUri else profile.profilePhotoUri,
                 onPhotoClick = if (canManageProfile && !isSaving) {
@@ -944,7 +1052,22 @@ private fun SinglePlayerDetailView(
                     emergencyRelationship = emergencyRelationship,
                     onEmergencyRelationshipChange = { emergencyRelationship = it; successMessage = null },
                     emergencyPhone = emergencyPhone,
-                    onEmergencyPhoneChange = { emergencyPhone = it; successMessage = null }
+                    onEmergencyPhoneChange = { emergencyPhone = it; successMessage = null },
+                    academies = academies,
+                    selectedAcademyId = academyId,
+                    onAcademySelected = { selected ->
+                        academyId = selected.id
+                        academyName = selected.name
+                        categoryId = ""
+                        category = ""
+                        successMessage = null
+                    },
+                    selectedCategoryId = selectedCategory?.id.orEmpty(),
+                    onCategorySelected = { selected ->
+                        categoryId = selected.id
+                        category = selected.name
+                        successMessage = null
+                    }
                 )
                 formError?.let { Text(it, color = ErrorRed, fontSize = 13.sp) }
                 successMessage?.let { Text(it, color = NeonGreen, fontSize = 13.sp) }
@@ -1206,9 +1329,27 @@ private fun ProfileEditor(
     onEmergencyRelationshipChange: (String) -> Unit,
     emergencyPhone: String,
     onEmergencyPhoneChange: (String) -> Unit,
+    academies: List<Academy>,
+    selectedAcademyId: String,
+    onAcademySelected: (Academy) -> Unit,
+    selectedCategoryId: String,
+    onCategorySelected: (com.dpa.sportpro.data.model.AcademyCategory) -> Unit,
 ) {
     val context = LocalContext.current
     InformationCard(title = "Datos del jugador") {
+        AcademySelector(
+            academies = academies,
+            selectedAcademyId = selectedAcademyId,
+            errorMessage = null,
+            onAcademySelected = onAcademySelected
+        )
+        val selectedAcademy = academies.firstOrNull { it.id == selectedAcademyId }
+        RegistrationCategorySelector(
+            categories = selectedAcademy?.categories.orEmpty(),
+            selectedCategoryId = selectedCategoryId,
+            errorMessage = null,
+            onCategorySelected = onCategorySelected
+        )
         ProfileInput(fullName, onFullNameChange, "Nombre completo")
         Button(
             onClick = {
@@ -1457,6 +1598,24 @@ private fun formatBirthDate(date: String): String {
             null
         } ?: return date
     return SimpleDateFormat("dd 'de' MMMM, yyyy", Locale("es", "PE")).format(parsed)
+}
+
+private fun calculatePlayerAge(dateOfBirth: String): String {
+    val birthDate = try {
+        SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            .apply { isLenient = false }
+            .parse(dateOfBirth)
+    } catch (_: ParseException) {
+        null
+    } ?: return "Sin registrar"
+
+    val birthCalendar = Calendar.getInstance().apply { time = birthDate }
+    val today = Calendar.getInstance()
+    var age = today.get(Calendar.YEAR) - birthCalendar.get(Calendar.YEAR)
+    if (today.get(Calendar.DAY_OF_YEAR) < birthCalendar.get(Calendar.DAY_OF_YEAR)) {
+        age--
+    }
+    return if (age >= 0) "$age años" else "Sin registrar"
 }
 
 private fun formatDate(timestamp: Long?): String {
