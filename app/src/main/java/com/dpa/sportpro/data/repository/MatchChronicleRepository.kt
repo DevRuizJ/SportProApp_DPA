@@ -3,193 +3,150 @@ package com.dpa.sportpro.data.repository
 import android.content.Context
 import com.dpa.sportpro.data.model.ChronicleStatus
 import com.dpa.sportpro.data.model.MatchChronicle
-import com.dpa.sportpro.data.model.MatchRecord
-import com.dpa.sportpro.model.UserRole
-import java.util.UUID
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.functions.FirebaseFunctions
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.json.JSONArray
-import org.json.JSONObject
 
-class MatchChronicleRepository private constructor(context: Context) {
+class MatchChronicleRepository private constructor(
+    context: Context,
+    includePending: Boolean,
+) {
 
-    private val preferences =
-        context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-    private val _chronicles = MutableStateFlow(loadChronicles())
+    private val firestore = FirebaseFirestore.getInstance()
+    private val functions = FirebaseFunctions.getInstance(FUNCTIONS_REGION)
+    private val _chronicles = MutableStateFlow<List<MatchChronicle>>(emptyList())
+    private val _loadError = MutableStateFlow<String?>(null)
+    private val publishedChronicles = mutableListOf<MatchChronicle>()
+    private val pendingChronicles = mutableListOf<MatchChronicle>()
+    private val listenerRegistrations = mutableListOf<ListenerRegistration>()
+
+    init {
+        listenForStatus(ChronicleStatus.APPROVED, publishedChronicles)
+        if (includePending) {
+            listenForStatus(ChronicleStatus.PENDING_APPROVAL, pendingChronicles)
+        }
+    }
 
     val chronicles: StateFlow<List<MatchChronicle>> = _chronicles.asStateFlow()
+    val loadError: StateFlow<String?> = _loadError.asStateFlow()
 
-    fun generatePending(match: MatchRecord): MatchChronicle {
-        require(MatchChronicleEligibility.canGenerate(match)) {
-            "El partido debe estar finalizado y tener inicio y fin registrados."
-        }
-        val narrative = MatchChronicleNarrativeGenerator.generate(match)
-        val existing = _chronicles.value.firstOrNull { it.matchId == match.id }
-        require(existing?.status != ChronicleStatus.APPROVED) {
-            "La crónica aprobada ya está publicada y no se puede regenerar."
-        }
-        val chronicle =
-            MatchChronicle(
-                id = existing?.id ?: UUID.randomUUID().toString(),
-                matchId = match.id,
-                homeTeamName = match.homeTeamName,
-                awayTeamName = match.awayTeamName,
-                homeScore =
-                    match.events.count {
-                        it.eventType == com.dpa.sportpro.data.model.EventType.GOAL &&
-                            it.teamName == match.homeTeamName &&
-                            it.status != com.dpa.sportpro.data.model.MatchEventStatus.ANNULLED
-                    },
-                awayScore =
-                    match.events.count {
-                        it.eventType == com.dpa.sportpro.data.model.EventType.GOAL &&
-                            it.teamName == match.awayTeamName &&
-                            it.status != com.dpa.sportpro.data.model.MatchEventStatus.ANNULLED
-                    },
-                matchDateMillis = match.finishedAtMillis ?: match.startedAtMillis,
-                narrative = narrative.trim(),
-                status = ChronicleStatus.PENDING_APPROVAL,
-                createdAtMillis = System.currentTimeMillis(),
-            )
-        val updated = listOf(chronicle) + _chronicles.value.filterNot { it.matchId == match.id }
-        persist(updated)
-        return chronicle
+    suspend fun generatePending(matchId: String) {
+        require(matchId.isNotBlank()) { "No se identificó el partido." }
+        callFunction("generate", matchId)
+    }
+
+    suspend fun saveDraft(
+        matchId: String,
+        narrative: String,
+        technicalComment: String,
+    ) {
+        require(narrative.isNotBlank()) { "La narración no puede estar vacía." }
+        callFunction(
+            action = "saveDraft",
+            matchId = matchId,
+            narrative = narrative.trim(),
+            technicalComment = technicalComment.trim(),
+        )
+    }
+
+    suspend fun rejectAndRegenerate(matchId: String) {
+        require(matchId.isNotBlank()) { "No se identificó el partido." }
+        callFunction("regenerate", matchId)
+    }
+
+    suspend fun approveAndPublish(
+        matchId: String,
+        narrative: String,
+        technicalComment: String,
+    ) {
+        require(narrative.isNotBlank()) { "La narración no puede estar vacía." }
+        callFunction(
+            action = "approve",
+            matchId = matchId,
+            narrative = narrative.trim(),
+            technicalComment = technicalComment.trim(),
+        )
     }
 
     fun forMatch(matchId: String): MatchChronicle? =
         _chronicles.value.firstOrNull { it.matchId == matchId }
 
-    fun saveDraft(
-        matchId: String,
-        narrative: String,
-        technicalComment: String,
-        reviewerRole: UserRole,
-    ): MatchChronicle {
-        require(reviewerRole == UserRole.COACH) {
-            "Solo el Director Técnico puede editar la crónica."
-        }
-        require(narrative.isNotBlank()) { "La narración no puede estar vacía." }
-        val existing = forMatch(matchId) ?: error("No existe un borrador para este partido.")
-        require(existing.status == ChronicleStatus.PENDING_APPROVAL) {
-            "La crónica ya fue aprobada y publicada."
-        }
-        val updated =
-            existing.copy(
-                narrative = narrative.trim(),
-                technicalComment = technicalComment.trim(),
-            )
-        persist(_chronicles.value.map { if (it.id == updated.id) updated else it })
-        return updated
-    }
-
-    fun rejectAndRegenerate(
-        match: MatchRecord,
-        reviewerRole: UserRole,
-    ): MatchChronicle {
-        require(reviewerRole == UserRole.COACH) {
-            "Solo el Director Técnico puede regenerar la crónica."
-        }
-        require(MatchChronicleEligibility.canGenerate(match)) {
-            "El partido debe estar finalizado y tener inicio y fin registrados."
-        }
-        val existing = forMatch(match.id) ?: error("No existe un borrador para este partido.")
-        require(existing.status == ChronicleStatus.PENDING_APPROVAL) {
-            "La crónica ya fue aprobada y publicada."
-        }
-        val updated =
-            existing.copy(
-                narrative = MatchChronicleNarrativeGenerator.generate(match).trim(),
-                technicalComment = "",
-                createdAtMillis = System.currentTimeMillis(),
-            )
-        persist(_chronicles.value.map { if (it.id == updated.id) updated else it })
-        return updated
-    }
-
-    fun approveAndPublish(
-        matchId: String,
-        narrative: String,
-        technicalComment: String,
-        reviewerRole: UserRole,
-    ): MatchChronicle {
-        require(reviewerRole == UserRole.COACH) {
-            "Solo el Director Técnico puede aprobar la crónica."
-        }
-        require(narrative.isNotBlank()) { "La narración no puede estar vacía." }
-        val existing = forMatch(matchId) ?: error("No existe un borrador para este partido.")
-        require(existing.status == ChronicleStatus.PENDING_APPROVAL) {
-            "La crónica ya fue aprobada y publicada."
-        }
-        val updated =
-            existing.copy(
-                narrative = narrative.trim(),
-                technicalComment = technicalComment.trim(),
-                status = ChronicleStatus.APPROVED,
-                publishedAtMillis = System.currentTimeMillis(),
-            )
-        persist(_chronicles.value.map { if (it.id == updated.id) updated else it })
-        return updated
-    }
-
     fun publishedChronicles(): List<MatchChronicle> =
         _chronicles.value.filter { it.status == ChronicleStatus.APPROVED }
 
-    private fun persist(chronicles: List<MatchChronicle>) {
-        val json = JSONArray()
-        chronicles.forEach { json.put(it.toJson()) }
-        preferences.edit().putString(CHRONICLES_KEY, json.toString()).apply()
-        _chronicles.value = chronicles
+    private suspend fun callFunction(
+        action: String,
+        matchId: String,
+        narrative: String? = null,
+        technicalComment: String? = null,
+    ) {
+        val payload = mutableMapOf<String, Any>(
+            "action" to action,
+            "matchId" to matchId,
+        )
+        narrative?.let { payload["narrative"] = it }
+        technicalComment?.let { payload["technicalComment"] = it }
+        functions
+            .getHttpsCallable(MANAGE_CHRONICLE_FUNCTION)
+            .call(payload)
+            .await()
     }
-
-    private fun loadChronicles(): List<MatchChronicle> {
-        val saved = preferences.getString(CHRONICLES_KEY, null) ?: return emptyList()
-        val json = JSONArray(saved)
-        return List(json.length()) { index ->
-            val item = json.getJSONObject(index)
-            MatchChronicle(
-                id = item.getString("id"),
-                matchId = item.getString("matchId"),
-                homeTeamName = item.getString("homeTeamName"),
-                awayTeamName = item.getString("awayTeamName"),
-                homeScore = item.getInt("homeScore"),
-                awayScore = item.getInt("awayScore"),
-                matchDateMillis = item.getLong("matchDateMillis"),
-                narrative = item.getString("narrative"),
-                status = ChronicleStatus.valueOf(item.getString("status")),
-                createdAtMillis = item.getLong("createdAtMillis"),
-                technicalComment = item.optString("technicalComment"),
-                publishedAtMillis =
-                    if (item.has("publishedAtMillis")) item.getLong("publishedAtMillis") else null,
-            )
-        }
-    }
-
-    private fun MatchChronicle.toJson(): JSONObject =
-        JSONObject()
-            .put("id", id)
-            .put("matchId", matchId)
-            .put("homeTeamName", homeTeamName)
-            .put("awayTeamName", awayTeamName)
-            .put("homeScore", homeScore)
-            .put("awayScore", awayScore)
-            .put("matchDateMillis", matchDateMillis)
-            .put("narrative", narrative)
-            .put("status", status.name)
-            .put("createdAtMillis", createdAtMillis)
-            .put("technicalComment", technicalComment)
-            .apply { publishedAtMillis?.let { put("publishedAtMillis", it) } }
 
     companion object {
-        private const val PREFERENCES_NAME = "sportpro_match_chronicles"
-        private const val CHRONICLES_KEY = "match_chronicles"
+        private const val CHRONICLES_COLLECTION = "match_chronicles"
+        private const val MANAGE_CHRONICLE_FUNCTION = "manageMatchChronicle"
+        private const val FUNCTIONS_REGION = "us-central1"
 
-        @Volatile private var instance: MatchChronicleRepository? = null
+        private val instances = mutableMapOf<Boolean, MatchChronicleRepository>()
 
-        fun getInstance(context: Context): MatchChronicleRepository =
-            instance
-                ?: synchronized(this) {
-                    instance ?: MatchChronicleRepository(context).also { instance = it }
+        fun getInstance(
+            context: Context,
+            includePending: Boolean = false,
+        ): MatchChronicleRepository =
+            synchronized(this) {
+                instances.getOrPut(includePending) {
+                    MatchChronicleRepository(context.applicationContext, includePending)
                 }
+            }
+    }
+
+    private fun listenForStatus(
+        status: ChronicleStatus,
+        destination: MutableList<MatchChronicle>,
+    ) {
+        val registration = firestore.collection(CHRONICLES_COLLECTION)
+            .whereEqualTo("status", status.name)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    _loadError.value = "No se pudieron cargar las crónicas: ${error.message}"
+                } else if (snapshot != null) {
+                    _loadError.value = null
+                    destination.clear()
+                    destination.addAll(snapshot.documents.mapNotNull { document ->
+                        val data = document.data ?: return@mapNotNull null
+                        MatchChronicle(
+                            id = document.id,
+                            matchId = data["matchId"] as? String ?: document.id,
+                            homeTeamName = data["homeTeamName"] as? String ?: "",
+                            awayTeamName = data["awayTeamName"] as? String ?: "",
+                            homeScore = (data["homeScore"] as? Number)?.toInt() ?: 0,
+                            awayScore = (data["awayScore"] as? Number)?.toInt() ?: 0,
+                            matchDateMillis = (data["matchDateMillis"] as? Number)?.toLong() ?: 0L,
+                            narrative = data["narrative"] as? String ?: "",
+                            status = status,
+                            createdAtMillis = (data["createdAtMillis"] as? Number)?.toLong() ?: 0L,
+                            technicalComment = data["technicalComment"] as? String ?: "",
+                            publishedAtMillis = (data["publishedAtMillis"] as? Number)?.toLong(),
+                        )
+                    })
+                    _chronicles.value = (publishedChronicles + pendingChronicles)
+                        .sortedByDescending { it.createdAtMillis }
+                }
+            }
+        listenerRegistrations += registration
     }
 }

@@ -33,6 +33,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +57,9 @@ import com.dpa.sportpro.ui.theme.InputBorder
 import com.dpa.sportpro.ui.theme.NeonGreen
 import com.dpa.sportpro.ui.theme.TextMuted
 import com.dpa.sportpro.ui.theme.TextWhite
+import com.google.firebase.FirebaseException
+import com.google.firebase.functions.FirebaseFunctionsException
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -64,15 +68,23 @@ import java.util.Locale
 fun MatchChronicleScreen(viewerRole: UserRole, onBackClick: () -> Unit) {
     val context = LocalContext.current
     val matchRepository = remember { MatchEventsRepositoryImpl.getInstance() }
-    val chronicleRepository = remember(context) { MatchChronicleRepository.getInstance(context) }
+    val chronicleRepository = remember(context, viewerRole) {
+        MatchChronicleRepository.getInstance(
+            context,
+            includePending = viewerRole == UserRole.COACH,
+        )
+    }
     val matches by matchRepository.matches.collectAsState()
     val chronicles by chronicleRepository.chronicles.collectAsState()
+    val chronicleLoadError by chronicleRepository.loadError.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
     val latestFinished = matches.lastOrNull { it.status == MatchStatus.FINISHED }
     val latestChronicle =
         latestFinished?.let { match -> chronicles.firstOrNull { it.matchId == match.id } }
     val isEligible = MatchChronicleEligibility.canGenerate(latestFinished)
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
 
     Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
         Column(
@@ -95,6 +107,11 @@ fun MatchChronicleScreen(viewerRole: UserRole, onBackClick: () -> Unit) {
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            chronicleLoadError?.let {
+                ChronicleMessage(it)
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
             if (viewerRole != UserRole.COACH) {
                 ChronicleMessage("Esta función está disponible para el Director Técnico.")
             } else if (latestFinished == null) {
@@ -104,16 +121,28 @@ fun MatchChronicleScreen(viewerRole: UserRole, onBackClick: () -> Unit) {
                 Spacer(modifier = Modifier.height(16.dp))
                 Button(
                     onClick = {
-                        try {
-                            chronicleRepository.generatePending(latestFinished)
-                            errorMessage = null
-                            infoMessage = "Crónica guardada como pendiente de aprobación."
-                        } catch (error: IllegalArgumentException) {
-                            errorMessage = error.message ?: "No se pudo generar la crónica."
-                            infoMessage = null
+                        coroutineScope.launch {
+                            isSaving = true
+                            try {
+                                chronicleRepository.generatePending(latestFinished.id)
+                                errorMessage = null
+                                infoMessage = "Resumen generado con IA y guardado en Firebase para revisión."
+                            } catch (error: FirebaseFunctionsException) {
+                                errorMessage = error.message
+                                    ?: "No se pudo generar el resumen con Gemini API."
+                                infoMessage = null
+                            } catch (error: FirebaseException) {
+                                errorMessage = "No se pudo conectar con Firebase Functions: ${error.message}"
+                                infoMessage = null
+                            } catch (error: IllegalArgumentException) {
+                                errorMessage = error.message ?: "No se pudo generar la crónica."
+                                infoMessage = null
+                            } finally {
+                                isSaving = false
+                            }
                         }
                     },
-                    enabled = isEligible && latestChronicle == null,
+                    enabled = isEligible && latestChronicle == null && !isSaving,
                     modifier = Modifier.fillMaxWidth().height(54.dp),
                     shape = RoundedCornerShape(13.dp),
                     colors =
@@ -128,7 +157,7 @@ fun MatchChronicleScreen(viewerRole: UserRole, onBackClick: () -> Unit) {
                         tint = if (isEligible) DarkBackground else TextMuted,
                     )
                     Text(
-                        "Generar resumen del partido",
+                        if (isSaving) "Generando con IA..." else "Generar resumen del partido",
                         color = if (isEligible) DarkBackground else TextMuted,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(start = 8.dp),
@@ -162,36 +191,50 @@ fun MatchChronicleScreen(viewerRole: UserRole, onBackClick: () -> Unit) {
                     Spacer(modifier = Modifier.height(18.dp))
                     ChronicleReviewCard(
                         chronicle = chronicle,
+                        isSaving = isSaving,
                         canReview = viewerRole == UserRole.COACH &&
                             chronicle.status == ChronicleStatus.PENDING_APPROVAL,
                         onRejectAndRegenerate = {
-                            try {
-                                chronicleRepository.rejectAndRegenerate(latestFinished, viewerRole)
-                                errorMessage = null
-                                infoMessage = "El borrador se regeneró y sigue pendiente de aprobación."
-                            } catch (error: IllegalArgumentException) {
-                                errorMessage = error.message ?: "No se pudo regenerar la crónica."
+                            coroutineScope.launch {
+                                isSaving = true
+                                try {
+                                    chronicleRepository.rejectAndRegenerate(latestFinished.id)
+                                    errorMessage = null
+                                    infoMessage = "El resumen de IA se regeneró y sigue pendiente de aprobación."
+                                } catch (error: FirebaseFunctionsException) {
+                                    errorMessage = error.message ?: "No se pudo regenerar el resumen."
+                                } catch (error: FirebaseException) {
+                                    errorMessage = "No se pudo conectar con Firebase Functions: ${error.message}"
+                                } finally {
+                                    isSaving = false
+                                }
                             }
                         },
                         onApprove = { narrative, technicalComment ->
-                            try {
-                                chronicleRepository.approveAndPublish(
-                                    matchId = chronicle.matchId,
-                                    narrative = narrative,
-                                    technicalComment = technicalComment,
-                                    reviewerRole = viewerRole,
-                                )
-                                errorMessage = null
-                                infoMessage = "Crónica aprobada y publicada."
-                            } catch (error: IllegalArgumentException) {
-                                errorMessage = error.message ?: "No se pudo aprobar la crónica."
+                            coroutineScope.launch {
+                                isSaving = true
+                                try {
+                                    chronicleRepository.approveAndPublish(
+                                        matchId = chronicle.matchId,
+                                        narrative = narrative,
+                                        technicalComment = technicalComment,
+                                    )
+                                    errorMessage = null
+                                    infoMessage = "Crónica aprobada y publicada para todos los usuarios."
+                                } catch (error: FirebaseFunctionsException) {
+                                    errorMessage = error.message ?: "No se pudo aprobar la crónica."
+                                } catch (error: FirebaseException) {
+                                    errorMessage = "No se pudo conectar con Firebase Functions: ${error.message}"
+                                } finally {
+                                    isSaving = false
+                                }
                             }
                         },
                     )
                 }
                 Text(
-                    "La narrativa se genera localmente usando únicamente los eventos registrados; " +
-                        "no se envían datos a un servicio externo.",
+                    "Gemini genera el resumen a partir de los eventos registrados. El DT lo revisa " +
+                        "y aprueba antes de publicarlo en la comunidad.",
                     color = TextMuted,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
@@ -268,6 +311,7 @@ private fun MatchSummaryCard(match: MatchRecord) {
 private fun ChronicleReviewCard(
     chronicle: MatchChronicle,
     canReview: Boolean,
+    isSaving: Boolean,
     onRejectAndRegenerate: () -> Unit,
     onApprove: (String, String) -> Unit,
 ) {
@@ -357,6 +401,7 @@ private fun ChronicleReviewCard(
                 ) {
                     Button(
                         onClick = onRejectAndRegenerate,
+                        enabled = !isSaving,
                         modifier = Modifier.weight(1f).height(50.dp),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -370,7 +415,7 @@ private fun ChronicleReviewCard(
                     }
                     Button(
                         onClick = { onApprove(narrative, technicalComment) },
-                        enabled = narrative.isNotBlank(),
+                        enabled = narrative.isNotBlank() && !isSaving,
                         modifier = Modifier.weight(1f).height(50.dp),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -379,7 +424,7 @@ private fun ChronicleReviewCard(
                         ),
                     ) {
                         Text(
-                            "Aprobar y Publicar",
+                            if (isSaving) "Guardando..." else "Aprobar y Publicar",
                             color = if (narrative.isNotBlank()) DarkBackground else TextMuted,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
